@@ -29,12 +29,7 @@ func _exit_tree():
 
 
 func setup_viewport():
-	var studio_path = SceneBuilderToolbox.find_resource_with_dynamic_path("icon_studio.tscn")
-	if studio_path == "":
-		push_error("icon_studio.tscn not found")
-		return
-
-	var studio_scene = load(studio_path)
+	var studio_scene = load(SceneBuilderToolbox.ADDON_DIR + "icon_studio.tscn")
 	icon_studio = studio_scene.instantiate()
 	add_child(icon_studio)
 

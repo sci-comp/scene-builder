@@ -107,7 +107,7 @@ func add_item(collection_name: String, item_name: String, uid: String, settings:
 		"random_offset_y_min": settings.get("random_offset_y_min", 0.0),
 		"random_offset_y_max": settings.get("random_offset_y_max", 0.0),
 		"random_rot_x": settings.get("random_rot_x", 0.0),
-		"random_rot_y": settings.get("random_rot_y", 0.0),
+		"random_rot_y": settings.get("random_rot_y", 360.0),
 		"random_rot_z": settings.get("random_rot_z", 0.0),
 		"random_scale_min": settings.get("random_scale_min", 0.9),
 		"random_scale_max": settings.get("random_scale_max", 1.1)

@@ -40,8 +40,6 @@ func frames(count: int = 3) -> void:
 ## Opens an unchanged copy of the main scene, looking straight down at the floor.
 func before_each() -> void:
 	addon = "res://addons/scene_builder/"
-	if not FileAccess.file_exists(addon + "plugin.cfg"):
-		addon += "addons/scene_builder/"
 	dock = find_by_script(get_tree().root, addon + "scene_builder_dock.gd")
 	commands = find_by_script(get_tree().root, addon + "scene_builder_commands.gd")
 	if dock == null:
@@ -185,8 +183,10 @@ func move_mouse(relative: Vector2) -> void:
 	dock.forward_3d_gui_input(dock.camera, event)
 
 
-func press_mouse(button: MouseButton, pressed: bool = true) -> int:
+func press_mouse(button: MouseButton, pressed: bool = true, shift: bool = false, ctrl: bool = false) -> int:
 	var event := InputEventMouseButton.new()
+	event.shift_pressed = shift
+	event.ctrl_pressed = ctrl
 	event.button_index = button
 	event.pressed = pressed
 	return dock.forward_3d_gui_input(dock.camera, event)
@@ -195,3 +195,24 @@ func press_mouse(button: MouseButton, pressed: bool = true) -> int:
 func click() -> void:
 	press_mouse(MOUSE_BUTTON_LEFT, true)
 	press_mouse(MOUSE_BUTTON_LEFT, false)
+
+
+func start_placement(settings: Dictionary = {}) -> void:
+	await set_up_items(["Fences"], {"Fences": {"Post": [POST, settings]}})
+	dock.select_item("Fences", "Post")
+	await get_tree().physics_frame
+	await frames()
+
+
+func add_box(box_name: String, size: Vector3, position: Vector3) -> Node3D:
+	var body: Node3D = add_node(StaticBody3D.new(), box_name)
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	shape.shape.size = size
+	body.add_child(shape)
+	body.position = position
+	return body
+
+
+func placed(parent: Node = root) -> Array:
+	return parent.get_children().filter(func(node: Node) -> bool: return node.scene_file_path == POST)

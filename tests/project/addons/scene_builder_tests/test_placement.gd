@@ -2,17 +2,6 @@
 extends "test_case.gd"
 
 
-func start_placement(settings: Dictionary = {}) -> void:
-	await set_up_items(["Fences"], {"Fences": {"Post": [POST, settings]}})
-	dock.select_item("Fences", "Post")
-	await get_tree().physics_frame
-	await frames()
-
-
-func placed(parent: Node = root) -> Array:
-	return parent.get_children().filter(func(node: Node) -> bool: return node.scene_file_path == POST)
-
-
 func test_place_undo_redo() -> void:
 	await start_placement()
 	check_near(dock.preview_instance.global_position, Vector3(3, 0, 4), "preview position")
@@ -42,6 +31,77 @@ func test_place_under_scaled_parent() -> void:
 	check_near(item.global_position, Vector3(3, 0, 4), "global position")
 	undo_history().undo()
 	check_equal(placed(parent).size(), 0, "after undo")
+
+
+func test_random_settings_change_after_placing() -> void:
+	await start_placement({"use_random_rotation": true, "use_random_scale": true})
+	for i in 3:
+		click()
+	var angles: Array = placed().map(func(node: Node3D) -> float: return node.rotation.y)
+	check(angles[0] != angles[1] and angles[1] != angles[2], "the rotation stayed the same: %s" % [angles])
+	check(placed()[0].scale.x != placed()[1].scale.x, "the scale stayed the same")
+	for node: Node3D in placed():
+		check(absf(node.rotation.x) < 0.001 and absf(node.rotation.z) < 0.001, "tilted: %s" % node.rotation)
+		check(node.scale.x > 0.899 and node.scale.x < 1.101, "scale: %s" % node.scale)
+
+
+func test_manual_rotation_is_kept_after_placing() -> void:
+	await start_placement({"use_random_scale": true})
+	press_key(KEY_BRACKETRIGHT)
+	click()
+	click()
+	for node: Node3D in placed():
+		check_near(node.basis.z.normalized(), Vector3(1, 0, 0), "rotation")
+
+
+func test_clicking_another_item_switches_to_it() -> void:
+	await set_up_items(["Fences"], {"Fences": {"Post": POST, "Rail": RAIL}})
+	dock.on_item_icon_clicked("Post")
+	check_equal(dock.selected_item_name, "Post", "first click")
+	dock.on_item_icon_clicked("Rail")
+	check_equal(dock.selected_item_name, "Rail", "after clicking another item")
+	check(dock.placement_mode_enabled, "placement mode ended")
+	check_equal(dock.preview_instance.scene_file_path, RAIL, "preview")
+	check_equal(root.get_node("SceneBuilderTemp").get_child_count(), 1, "previews")
+	dock.on_item_icon_clicked("Rail")
+	check(not dock.placement_mode_enabled, "clicking the same item did not end placement")
+
+
+func test_snapping_stays_on_the_surface() -> void:
+	# A floor at 0.3 m, and a slope next to it
+	add_box("Low", Vector3(4, 0.6, 4), Vector3(20, 0, 20))
+	var slope: Node3D = add_box("Slope", Vector3(20, 1, 20), Vector3(-20, 0, 0))
+	slope.rotation.z = deg_to_rad(20)
+	await start_placement()
+	dock.checkbox_snap_enabled.button_pressed = true
+	aim_at(Vector3(20.3, 0, 20.4))
+	await frames()
+	check_near(dock.preview_instance.global_position, Vector3(20, 0.3, 20), "on a floor")
+	press_key(KEY_2, true)
+	move_mouse(Vector2(120, 0)) # 1.2 m
+	check_near(dock.preview_instance.global_position, Vector3(20, 1.3, 20), "raised by a snapped offset")
+	press_key(KEY_2, true)
+	await frames()
+	check_near(dock.preview_instance.global_position, Vector3(20, 1.3, 20), "after leaving the mode")
+	press_key(KEY_5)
+	aim_at(Vector3(-18.6, 0, 0))
+	await frames()
+	# The top of the slope: 0.5 m along its normal
+	var angle: float = deg_to_rad(20)
+	var height: float = 0.5 / cos(angle) + tan(angle) * 1.0
+	check_near(dock.preview_instance.global_position, Vector3(-19, height, 0), "on a slope")
+
+
+func test_snapping_keeps_the_plane_height() -> void:
+	await start_placement()
+	dock.checkbox_snap_enabled.button_pressed = true
+	dock.btn_enable_plane.button_pressed = true
+	dock.option_plane_mode.selected = 2
+	dock.spinbox_plane_y_pos.value = -2.3
+	await frames()
+	check_near(dock.preview_instance.global_position, Vector3(3, -2.3, 4), "position")
+	dock.option_plane_mode.selected = 0
+	dock.spinbox_plane_y_pos.value = 0
 
 
 func test_surface_normal_keeps_scale() -> void:

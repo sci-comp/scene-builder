@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Runs the tests inside a real Godot editor, in a temporary project, for both
-# places the addon can be installed: res://addons/scene_builder/ (Asset Library)
-# and res://addons/scene_builder/addons/scene_builder/ (clone or submodule).
+# Runs the tests inside a real Godot editor, in a temporary project.
 #
 # Usage: tests/run_tests.sh <godot binary> [<godot binary>...]
 #
@@ -14,18 +12,15 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 addon="${ADDON:-$here/../addons/scene_builder}"
 work="${KEEP:-$(mktemp -d)}"
-[ $# -gt 0 ] || { sed -n '2,14p' "$0"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,12p' "$0"; exit 2; }
 mkdir -p "$work"
 
-run() { # <godot> <layout> <directory>
-	local godot="$1" layout="$2" dir="$3" target log="$3.log"
+run() { # <godot> <directory>
+	local godot="$1" dir="$2" log="$2.log"
 	rm -rf "$dir"; mkdir -p "$dir/xdg"
 	cp -r "$here/project" "$dir/project"
-	target="addons/scene_builder"
-	[ "$layout" = nested ] && target="addons/scene_builder/addons/scene_builder"
-	mkdir -p "$dir/project/$target"
-	cp -r "$addon/." "$dir/project/$target/"
-	sed -i.bak "s#@ADDON@#res://$target#" "$dir/project/project.godot" && rm "$dir/project/project.godot.bak"
+	mkdir -p "$dir/project/addons/scene_builder"
+	cp -r "$addon/." "$dir/project/addons/scene_builder/"
 
 	local args=(--headless) display=()
 	if [ -n "${SCREEN:-}" ]; then
@@ -52,9 +47,7 @@ run() { # <godot> <layout> <directory>
 pids=(); failed=0; n=0
 for godot in "$@"; do
 	n=$((n + 1))
-	for layout in flat nested; do
-		run "$godot" "$layout" "$work/$n-$(basename "$godot")-$layout" & pids+=($!)
-	done
+	run "$godot" "$work/$n-$(basename "$godot")" & pids+=($!)
 done
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
 [ -n "${KEEP:-}" ] || rm -rf "$work"

@@ -3,7 +3,7 @@ extends EditorPlugin
 ## Runs every method that starts with test_ in the scripts below, then quits.
 ## The first word of each line is read by run_tests.sh.
 
-const TEST_SCRIPTS: Array[String] = ["test_startup.gd", "test_data.gd", "test_placement.gd", "test_commands.gd", "test_drop.gd"]
+const TEST_SCRIPTS: Array[String] = ["test_startup.gd", "test_data.gd", "test_placement.gd", "test_tiling.gd", "test_updater.gd", "test_commands.gd", "test_drop.gd"]
 # These run instead of the others when there is a screen. Drawing makes everything slow.
 const SCREEN_TEST_SCRIPTS: Array[String] = ["test_screen.gd"]
 const TIMEOUT_SECONDS: float = 20.0

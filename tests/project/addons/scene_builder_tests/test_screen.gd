@@ -92,3 +92,46 @@ func drag_files_to(paths: Array, target: Control) -> void:
 	release.global_position = position
 	window.push_input(release)
 	await frames(15)
+
+
+func test_tile_with_the_mouse() -> void:
+	await set_up_items(["Fences"], {"Fences": {"Post": POST}})
+	EditorInterface.set_main_screen_editor("3D")
+	dock.viewport = EditorInterface.get_editor_viewport_3d()
+	dock.camera = dock.viewport.get_camera_3d()
+	dock.select_item("Fences", "Post")
+	await frames(10)
+	
+	var container: Control = dock.viewport.get_parent()
+	var center: Vector2 = container.get_global_rect().get_center()
+	await send_mouse(center)
+	await send_mouse(center, MOUSE_BUTTON_LEFT, true)
+	check(dock.is_tiling, "shift + click did not start tiling")
+	for i in 5:
+		await send_mouse(center + Vector2(40, -40) * (i + 1), MOUSE_BUTTON_NONE, false, MOUSE_BUTTON_MASK_LEFT, true)
+	var count: int = dock.tiles.size()
+	check(count > 3, "tiles: %d" % count)
+	await get_tree().create_timer(0.5).timeout
+	save_screenshot("tiling")
+	await send_mouse(center + Vector2(200, -200), MOUSE_BUTTON_LEFT, false, 0, true)
+	check_equal(placed().size(), count, "placed")
+	check(not dock.is_tiling, "still tiling after the button was released")
+
+
+func send_mouse(position: Vector2, button: MouseButton = MOUSE_BUTTON_NONE, pressed: bool = false, mask: int = 0, ctrl: bool = false) -> void:
+	Input.warp_mouse(position)
+	await frames(3)
+	var event: InputEventMouse
+	if button == MOUSE_BUTTON_NONE:
+		event = InputEventMouseMotion.new()
+	else:
+		event = InputEventMouseButton.new()
+		event.button_index = button
+		event.pressed = pressed
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else mask
+	event.shift_pressed = true
+	event.ctrl_pressed = ctrl
+	event.position = position
+	event.global_position = position
+	Input.parse_input_event(event)
+	await frames(3)

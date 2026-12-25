@@ -21,6 +21,7 @@ Since I use this tool for my own games, any form of collaboration, bug reports, 
 	- [Multi-Mesh Instances](#multi-mesh-instances)
 	- [Grid Snapping](#grid-snapping)
 - [Installation](#installation)
+	- [Updating](#updating)
 - [Shortcuts](#shortcuts)
 	- [Command Palette](#command-palette)
 - [The Scene Builder Dock](#the-scene-builder-dock)
@@ -36,6 +37,7 @@ Since I use this tool for my own games, any form of collaboration, bug reports, 
 		- [Use Surface Normal](#use-surface-normal)
 		- [Rotation Mode](#rotation-mode)
 		- [Scale Mode](#scale-mode)
+		- [Tiling](#tiling)
 - [Running the Tests](#running-the-tests)
 - [Contributors](#contributors)
 - [License](#license)
@@ -72,13 +74,24 @@ Grid snapping is included, see the section on snapping for more information.
 
 ## Installation
 
-In addition to being available in the AssetLib, Scene builder may be installed by simply cloning the entire repo into,
+Install Scene Builder from the AssetLib, or [download it](https://github.com/sci-comp/scene-builder/archive/refs/heads/main.zip) and copy `addons/scene_builder/` into your project, so that it is located here:
 
 `res://addons/scene_builder/`
 
-which means that a recursive directory pattern will exist,
+Then enable it in Project > Project Settings > Plugins.
 
-`res://addons/scene_builder/addons/scene_builder/`
+> [!IMPORTANT]
+Installing as a submodule, or cloning the whole repository into `res://addons/scene_builder/`, is no longer supported. To switch, remove the submodule, install Scene Builder as described above, then enable the plugin again. If you have changed `scene_builder_config.tres`, then copy that file over. Your items and collections are stored outside of the addon, so they are not affected.
+
+### Updating
+
+Open the Misc tab in the scene builder dock, choose a branch, then press "Update". The default branch is `main`, the others are meant for testing. You will see which version is about to be installed before anything changes.
+
+- Everything in `res://addons/scene_builder/` is replaced, except for `scene_builder_config.tres`, and `icon_studio.tscn` if you have changed it.
+- The previous files are copied to `res://.godot/scene_builder_backup/`.
+- All open scenes are saved, and the editor restarts.
+
+GitHub is only contacted when you open the Misc tab, or press "Update".
 
 > [!NOTE]
 Implementation details: Scene builder is logically divided into two main parts: scene builder commands and the scene builder dock. The script `scene_builder_commands.gd` registers the commands available in the command palette and listens for keyboard shortcuts. Each command's implementation is contained within the command's respective GDScript file, located in `addons/scene_builder/Commands/`. In the other hand, we have `scene_builder_dock.gd`, which handles logic for the interactable scene builder dock.
@@ -110,6 +123,8 @@ With an item selected in the dock,
 - Rotate by +/- 90 degrees: `[` and `]`
 - Select previous/next items by pressing: Shift + Left/Right Arrow
 - Select previous/next category by pressing: Alt + Left/Right Arrow
+- Place a line of items: Shift + drag
+- Place an area of items: Ctrl + Shift + drag (Cmd + Shift on macOS)
 - Exit placement mode: Escape
 
 ### Navigation Shortcuts
@@ -174,7 +189,7 @@ Drag scenes or imported models from the FileSystem dock, and drop them on,
 - the item area, to add them to the open collection
 - a collection button, to add them to that collection
 
-Dropping a folder adds the scenes inside of it, but not the ones in its subfolders. Items are added without any random settings. Scenes that are already in the collection are left as they are.
+Dropping a folder adds the scenes inside of it, but not the ones in its subfolders. Items are added with random settings turned off. Scenes that are already in the collection are left as they are.
 
 #### Create Scene Builder Items Command
 
@@ -182,7 +197,7 @@ Use this command to add items with random rotation, scale, or vertical offset, o
 
 1. Select one or more scenes in FileSystem.
 2. Run the "Create scene builder items" command by opening the command palette (backtick) and typing "Create scene builder items"
-3. Fill out the fields in the popup window, then hit okay.
+3. Fill out the fields in the popup window, then hit okay. When turned on, rotation defaults to 0 to 360 degrees around the y axis, and scale to 0.9 to 1.1.
 
 ![scene_builder_create_items](./Documentation/Image/scene_builder_create_items.png)
 
@@ -208,7 +223,9 @@ This empties the dock and the icon cache, but it does not delete any items. Pres
 
 When an icon is highlighted green in the scene builder dock, then placement mode has been enabled.
 
-To exit placement mode, we may click the highlighted icon or press the escape key.
+To exit placement mode, we may click the highlighted icon or press the escape key. Clicking another icon switches to that item.
+
+If an item has a random rotation, scale, or vertical offset, then these change after each placement. Press `5` to change them without placing the item, which also resets everything that you have set by hand.
 
 When placement mode is active, an item preview is created in the current edited scene. The preview is not shown in the Scene dock, is not saved with the scene, and is removed when exiting placement mode.
 
@@ -246,9 +263,21 @@ Scale mode works similarly to rotation mode.
 
 To exit scale mode: left click to apply or right-click to cancel and restore the original values.
 
+#### Tiling
+
+Hold Shift and drag to place a line of items. Hold Ctrl + Shift (Cmd + Shift on macOS) to fill an area instead, these keys may be pressed or released while dragging. Let go of the mouse button to place the items, or cancel with right-click or Escape. Undo removes all of them at once.
+
+- Tiles follow the sides of the item, so rotate it first to change the direction.
+- The distance between them is the size of the item's meshes, plus the "Tile gap" in the Snap tab. With snap enabled, the distance is rounded to the translation setting.
+- Tiles follow the ground, up to a slope of about 45 degrees.
+- Items with random settings get different ones for each tile. If the rotation is random, then the tiles follow the world axes.
+- At most 256 items are placed at once.
+
 ### Snap Mode
 
-Snapping only works in world space.
+Snapping only works in world space, and not while "Surface normal" is enabled.
+
+On floors and ceilings, items snap horizontally and stay on the surface, whatever its height. On walls, the height snaps as well. Offsets made with Shift + 1, 2, or 3 snap by themselves.
 
 > [!NOTE]
 Snapping is disabled when "Use Local Space" is enabled in Godot's 3D toolbar.

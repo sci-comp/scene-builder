@@ -1,6 +1,9 @@
 extends RefCounted
 class_name SceneBuilderToolbox
 
+## The only supported location. Paths inside of it are the same in every project.
+const ADDON_DIR: String = "res://addons/scene_builder/"
+
 enum TransformMode {
 	NONE,
 	POSITION_X,
@@ -33,21 +36,6 @@ static func replace_last(s: String, pattern: String, replacement: String) -> Str
 		return s
 	return s.substr(0, index) + replacement + s.substr(index + pattern.length())
 
-static func find_resource_with_dynamic_path(file_name: String) -> String:
-	# The recursive directory will exist when installing from a submodule
-	
-	var base_paths = [
-		"res://addons/scene_builder/",
-		"res://addons/scene_builder/addons/scene_builder/"
-	]
-	
-	for path in base_paths:
-		var full_path = path + file_name
-		if ResourceLoader.exists(full_path):
-			return full_path
-	
-	return ""
-
 static func get_all_node_names(_node : Node) -> Array:
 	var _all_node_names : Array = []
 	for _child in _node.get_children():
@@ -55,8 +43,9 @@ static func get_all_node_names(_node : Node) -> Array:
 		_all_node_names.append_array(get_all_node_names(_child))
 	return _all_node_names
 
-## Appends -n1, -n2, and so on, if the name is already taken.
-static func increment_name_until_unique(new_name : String, all_names : Array) -> String:
+## Appends -n1, -n2, and so on, if the name is already taken. The names may be an
+## Array, or a Dictionary with the names as keys, which is faster for many names.
+static func increment_name_until_unique(new_name : String, all_names : Variant) -> String:
 	var unique_name: String = new_name
 	var suffix_counter: int = 1
 	while unique_name in all_names:
@@ -143,7 +132,10 @@ static func get_scene_dimensions(uid: String) -> Vector3:
 
 ## The scene isn't inside the tree, so global transforms are not available here.
 static func _collect_aabbs(node: Node, transform: Transform3D, aabbs: Array[AABB]) -> void:
-	if node is VisualInstance3D and node.get_aabb().has_volume():
+	# Lights and particles have bounds too, but those are not the size of the item.
+	# Flat meshes have a surface, but no volume.
+	var is_geometry: bool = node is GeometryInstance3D and not node is GPUParticles3D and not node is CPUParticles3D
+	if is_geometry and node.get_aabb().has_surface():
 		aabbs.append(transform * node.get_aabb())
 	
 	for child in node.get_children():

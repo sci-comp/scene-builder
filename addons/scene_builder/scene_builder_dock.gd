@@ -8,6 +8,10 @@ const TransformMode = SceneBuilderToolbox.TransformMode
 const ITEM_BUTTON_SIZE: int = 80
 const MIN_GRID_COLUMNS: int = 4
 
+# Every tile is an instance of the item's scene
+const MAX_TILES: int = 256
+const MIN_TILE_SPACING: float = 0.05
+
 # Transform mode started by each number key: [without shift, with shift]
 const TRANSFORM_MODE_KEYS: Dictionary = {
 	KEY_1: [TransformMode.ROTATION_X, TransformMode.POSITION_X],
@@ -75,6 +79,7 @@ var checkbox_snap_enabled: CheckButton
 var spinbox_translate_snap: SpinBox
 var spinbox_rotate_snap: SpinBox
 var spinbox_scale_snap: SpinBox
+var spinbox_tile_gap: SpinBox
 var btn_enable_plane: CheckButton
 var option_plane_mode: OptionButton  
 var spinbox_plane_y_pos: SpinBox
@@ -134,6 +139,18 @@ var transform_before_mode: Transform3D = Transform3D.IDENTITY
 var pos_offset_before_mode: Vector3 = Vector3.ZERO
 var scene_builder_temp: Node # Used as a parent to the preview item
 
+# Tiling (shift + drag)
+var is_tiling: bool = false
+var is_tiling_area: bool = false # A single line otherwise
+var tile_anchor: Dictionary = {} # The surface below the first tile
+var tile_drag_start: Vector3 = Vector3.ZERO
+var tile_directions: Array[Vector3] = []
+var tile_spacing: Vector2 = Vector2.ONE
+# Keys are Vector2i, with the first tile at (0, 0)
+var tiles: Dictionary = {} # {node, surface}, the first node is the preview itself
+var tile_rolls: Dictionary = {} # Kept until the drag ends, so that tiles don't flicker
+
+var updater: SceneBuilderUpdater
 var database: SceneBuilderDatabase
 var thumbnail_generator: SceneBuilderThumbnailGenerator
 var database_path: String
@@ -154,12 +171,7 @@ func _enter_tree() -> void:
 
 	#region Initialize controls for the SceneBuilderDock
 	
-	var path : String = SceneBuilderToolbox.find_resource_with_dynamic_path("scene_builder_dock.tscn")
-	if path == "":
-		printerr("[SceneBuilderDock] scene_builder_dock.tscn was not found")
-		return
-	
-	scene_builder_dock = load(path).instantiate()
+	scene_builder_dock = load(SceneBuilderToolbox.ADDON_DIR + "scene_builder_dock.tscn").instantiate()
 	
 	add_control_to_dock(EditorPlugin.DOCK_SLOT_RIGHT_UL, scene_builder_dock)
 	
@@ -171,12 +183,8 @@ func _enter_tree() -> void:
 	btn_surface_normal_z = scene_builder_dock.get_node("%Orientation/ButtonGroup/Z")
 	
 	btn_parent_node_selector = scene_builder_dock.get_node("%ParentNodeSelector")
-	var script_path = SceneBuilderToolbox.find_resource_with_dynamic_path("scene_builder_node_path_selector.gd")
-	if script_path != "":
-		btn_parent_node_selector.set_script(load(script_path))
-		btn_parent_node_selector.path_selected.connect(_on_parent_node_selected)
-	else:
-		printerr("[SceneBuilderDock] Failed to find scene_builder_node_path_selector.gd")
+	btn_parent_node_selector.set_script(load(SceneBuilderToolbox.ADDON_DIR + "scene_builder_node_path_selector.gd"))
+	btn_parent_node_selector.path_selected.connect(_on_parent_node_selected)
 	
 	#
 	btn_group_surface_orientation = ButtonGroup.new()
@@ -211,6 +219,7 @@ func _enter_tree() -> void:
 	spinbox_translate_snap = scene_builder_dock.get_node("%TranslateSnap/SpinBox")
 	spinbox_rotate_snap = scene_builder_dock.get_node("%RotateSnap/SpinBox")
 	spinbox_scale_snap = scene_builder_dock.get_node("%ScaleSnap/SpinBox")
+	spinbox_tile_gap = scene_builder_dock.get_node("%TileGap/SpinBox")
 	btn_enable_plane = scene_builder_dock.get_node("%EnablePlane")
 	option_plane_mode = scene_builder_dock.get_node("%PlaneMode") 
 	spinbox_plane_y_pos = scene_builder_dock.get_node("%PlaneYPosition")
@@ -220,6 +229,11 @@ func _enter_tree() -> void:
 	btn_disable_hotkeys.pressed.connect(disable_hotkeys)
 	checkbox_snap_enabled.toggled.connect(_on_snapping_toggled)
 	btn_use_local_space.toggled.connect(_on_snapping_toggled)
+	
+	updater = SceneBuilderUpdater.new()
+	add_child(updater)
+	updater.set_up(scene_builder_dock.get_node("Settings/Tab/Misc"), scene_builder_dock.get_node("%UpdateBranch"),
+			scene_builder_dock.get_node("%UpdateButton"), scene_builder_dock.get_node("%InstalledVersion"))
 	
 	# Indicators
 	lbl_indicator_x = scene_builder_dock.get_node("%Indicators/1")
@@ -299,30 +313,79 @@ func _process(_delta: float) -> void:
 	if is_transform_mode_enabled() or is_dragging_to_rotate:
 		return
 	
+	if is_tiling:
+		_update_tiles()
+		return
+	
 	# Update preview item position
+	var surface: Dictionary = _find_surface_under_mouse()
+	if surface.is_empty():
+		return
+	_put_on_surface(preview_instance, surface, random_offset_y)
+
+
+## Returns {position, normal, is_collider}, or an empty dictionary. The position is snapped.
+func _find_surface_under_mouse() -> Dictionary:
 	refresh_preview_instance_rid_array()
 	var result: Dictionary = perform_raycast_with_exclusion(preview_instance_rid_array)
 	if result.is_empty():
-		return
+		return {}
 	
-	var new_position: Vector3 = result.position + pos_offset
+	var surface: Dictionary = {"position": result.position, "normal": result.normal, "is_collider": result.has("collider")}
+	if not is_position_snapped():
+		return surface
+	
+	var snapped_position: Vector3 = snap_position_to_grid(result.position)
+	if absf(result.normal.y) < 0.7:
+		# A wall, where the height should snap as well
+		surface["position"] = snapped_position
+		return surface
+	
+	# On floors and ceilings, stay on the surface. Rounding the height would leave the
+	# item floating above uneven ground, or sunk into it.
+	surface["position"] = Vector3(snapped_position.x, result.position.y, snapped_position.z)
+	if surface["is_collider"]:
+		surface = _follow_surface(surface, surface["position"], Vector3.UP * signf(result.normal.y), spinbox_translate_snap.value)
+	return surface
+
+
+## Looks for the surface near a position, up to a slope of 45 degrees when the reach is
+## the distance from the previous position. If there is none, then the height stays the same.
+func _follow_surface(from: Dictionary, position: Vector3, up: Vector3, reach: float) -> Dictionary:
+	var surface: Dictionary = from.duplicate()
+	surface["position"] = position
+	if not from["is_collider"]:
+		return surface
+	
+	# A little more, for rounding errors
+	var query := PhysicsRayQueryParameters3D.create(position + up * reach * 1.01, position - up * reach * 1.01)
+	query.exclude = preview_instance_rid_array
+	var result: Dictionary = physics_space.intersect_ray(query)
+	if not result.is_empty():
+		surface["position"] = result.position
+		surface["normal"] = result.normal
+	return surface
+
+
+func _put_on_surface(node: Node3D, surface: Dictionary, vertical_offset: float) -> void:
+	var position: Vector3 = surface["position"] + _get_snapped_offset(pos_offset)
 	
 	# This offset prevents z-fighting when placing overlapping quads
 	if selected_item_data["use_random_vertical_offset"]:
-		new_position.y += random_offset_y
+		position.y += vertical_offset
 	
-	if not btn_use_surface_normal.button_pressed:
-		new_position = snap_position_to_grid(new_position)
-	
-	preview_instance.global_position = new_position
+	node.global_position = position
 	if btn_use_surface_normal.button_pressed:
-		var preview_scale: Vector3 = preview_instance.basis.get_scale()
-		var quaternion := Quaternion(align_up(preview_instance.basis, result.normal).orthonormalized())
-		if btn_surface_normal_x.button_pressed:
-			quaternion = quaternion * Quaternion(Vector3(1, 0, 0), deg_to_rad(90))
-		elif btn_surface_normal_z.button_pressed:
-			quaternion = quaternion * Quaternion(Vector3(0, 0, 1), deg_to_rad(90))
-		preview_instance.basis = Basis(quaternion) * Basis.from_scale(preview_scale)
+		node.basis = _align_to_surface(node.basis, surface["normal"])
+
+
+func _align_to_surface(basis: Basis, normal: Vector3) -> Basis:
+	var quaternion := Quaternion(align_up(basis, normal).orthonormalized())
+	if btn_surface_normal_x.button_pressed:
+		quaternion = quaternion * Quaternion(Vector3(1, 0, 0), deg_to_rad(90))
+	elif btn_surface_normal_z.button_pressed:
+		quaternion = quaternion * Quaternion(Vector3(0, 0, 1), deg_to_rad(90))
+	return Basis(quaternion) * Basis.from_scale(basis.get_scale())
 
 
 func forward_3d_gui_input(event_camera: Camera3D, event: InputEvent) -> AfterGUIInput:
@@ -333,6 +396,9 @@ func forward_3d_gui_input(event_camera: Camera3D, event: InputEvent) -> AfterGUI
 		# Follow the viewport under the mouse, there may be up to four
 		camera = event_camera
 		viewport = event_camera.get_viewport()
+	
+	if is_tiling and event is InputEventWithModifiers:
+		is_tiling_area = event.is_command_or_control_pressed()
 	
 	if event is InputEventMouseMotion:
 		return _handle_mouse_motion(event)
@@ -345,6 +411,9 @@ func forward_3d_gui_input(event_camera: Camera3D, event: InputEvent) -> AfterGUI
 
 
 func _handle_mouse_motion(event: InputEventMouseMotion) -> AfterGUIInput:
+	if is_tiling:
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	
 	if is_dragging_to_rotate:
 		# rotate around Y axis based on horizontal mouse movement
 		_rotate_preview(preview_instance.basis, Vector3.UP, event.relative.x * rotation_sensitivity)
@@ -361,8 +430,8 @@ func _handle_mouse_motion(event: InputEventMouseMotion) -> AfterGUIInput:
 		TransformMode.POSITION_X, TransformMode.POSITION_Y, TransformMode.POSITION_Z:
 			pos_offset += _get_transform_mode_axis() * relative_motion
 			# The original position already includes the offset from before this mode
-			var new_position: Vector3 = original_preview_position + pos_offset - pos_offset_before_mode
-			preview_instance.global_position = snap_position_to_grid(new_position)
+			var new_position: Vector3 = original_preview_position + _get_snapped_offset(pos_offset) - _get_snapped_offset(pos_offset_before_mode)
+			preview_instance.global_position = new_position
 		TransformMode.ROTATION_X, TransformMode.ROTATION_Y, TransformMode.ROTATION_Z:
 			rot_offset += relative_motion
 			var angle: float = rot_offset
@@ -377,6 +446,17 @@ func _handle_mouse_motion(event: InputEventMouseMotion) -> AfterGUIInput:
 
 
 func _handle_mouse_button(event: InputEventMouseButton) -> AfterGUIInput:
+	# Before the check below, since a drag may end anywhere
+	if is_tiling:
+		if event.button_index == MOUSE_BUTTON_LEFT and not event.is_pressed():
+			_update_tiles()
+			place_tiles()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		if event.button_index == MOUSE_BUTTON_RIGHT and event.is_pressed():
+			cancel_tiling()
+			return EditorPlugin.AFTER_GUI_INPUT_STOP
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
+	
 	var mouse_pos: Vector2 = viewport.get_mouse_position()
 	if mouse_pos.x < 0 or mouse_pos.y < 0 or mouse_pos.x > viewport.size.x or mouse_pos.y > viewport.size.y:
 		return EditorPlugin.AFTER_GUI_INPUT_PASS
@@ -388,12 +468,15 @@ func _handle_mouse_button(event: InputEventMouseButton) -> AfterGUIInput:
 				original_preview_scale = preview_instance.scale
 				end_transform_mode()
 				viewport.warp_mouse(original_mouse_position)
+			elif event.shift_pressed:
+				start_tiling(event.is_command_or_control_pressed())
 			else:
 				_start_drag_rotation()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 		elif is_dragging_to_rotate:
 			instantiate_selected_item_at_position()
 			_end_drag_rotation()
+			reroll_random_settings()
 			return EditorPlugin.AFTER_GUI_INPUT_STOP
 	
 	elif event.button_index == MOUSE_BUTTON_RIGHT and event.is_pressed() and is_transform_mode_enabled():
@@ -409,6 +492,12 @@ func _handle_key(event: InputEventKey) -> void:
 		return
 	
 	var key: Key = event.physical_keycode
+	
+	# The other keys would change the preview, or replace it
+	if is_tiling:
+		if key == KEY_ESCAPE:
+			cancel_tiling()
+		return
 	
 	if not event.alt_pressed and not event.ctrl_pressed:
 		if TRANSFORM_MODE_KEYS.has(key):
@@ -517,9 +606,9 @@ func on_item_icon_clicked(_button_name: String) -> void:
 	if !update_world_3d():
 		return
 	
-	if placement_mode_enabled:
+	if placement_mode_enabled and selected_item_name == _button_name:
 		end_placement_mode()
-	elif selected_item_name != _button_name:
+	else:
 		select_item(selected_collection_name, _button_name)
 
 
@@ -817,6 +906,9 @@ func clear_preview_instance() -> void:
 	preview_instance = null
 	preview_instance_rid_array = []
 	is_dragging_to_rotate = false
+	is_tiling = false
+	tiles = {}
+	tile_rolls = {}
 	
 	if is_instance_valid(scene_root):
 		scene_builder_temp = scene_root.get_node_or_null("SceneBuilderTemp")
@@ -930,34 +1022,45 @@ func instantiate_selected_item_at_position() -> void:
 	if not is_instance_valid(preview_instance) or selected_item_data.is_empty():
 		printerr("[SceneBuilderDock] Preview instance or selected item is null")
 		return
-	
-	var instance: Node3D = get_instance_from_path(selected_item_data["uid"])
-	if instance == null:
-		return
-	initialize_node_name(instance, selected_item_name)
-	
+	_instantiate_selected_item([preview_instance.global_transform], "Instantiate selected item")
+
+
+func _instantiate_selected_item(global_transforms: Array[Transform3D], action_name: String) -> void:
 	var parent: Node3D = scene_root
 	if is_instance_valid(selected_parent_node) and selected_parent_node.is_inside_tree():
 		parent = selected_parent_node
 	
+	var instances: Array[Node3D] = []
+	var used_names: Dictionary = _get_used_names()
+	for i in global_transforms.size():
+		var instance: Node3D = get_instance_from_path(selected_item_data["uid"])
+		if instance == null:
+			return
+		instance.name = SceneBuilderToolbox.increment_name_until_unique(selected_item_name, used_names)
+		used_names[str(instance.name)] = true
+		instances.append(instance)
+	
 	# The global transform keeps the preview's size when the parent is scaled
-	undo_redo.create_action("Instantiate selected item", UndoRedo.MERGE_DISABLE, scene_root)
-	undo_redo.add_do_method(parent, "add_child", instance)
-	undo_redo.add_do_method(instance, "set_owner", scene_root)
-	undo_redo.add_do_method(instance, "set_global_transform", preview_instance.global_transform)
-	undo_redo.add_do_reference(instance)
-	undo_redo.add_undo_method(parent, "remove_child", instance)
+	undo_redo.create_action(action_name, UndoRedo.MERGE_DISABLE, scene_root)
+	for i in instances.size():
+		undo_redo.add_do_method(parent, "add_child", instances[i])
+		undo_redo.add_do_method(instances[i], "set_owner", scene_root)
+		undo_redo.add_do_method(instances[i], "set_global_transform", global_transforms[i])
+		undo_redo.add_do_reference(instances[i])
+		undo_redo.add_undo_method(parent, "remove_child", instances[i])
 	undo_redo.commit_action()
 
 
-func initialize_node_name(node: Node3D, new_name: String) -> void:
-	# The preview usually has the same name, but it isn't part of the scene
-	var all_names: Array = []
+## The names are the keys.
+func _get_used_names() -> Dictionary:
+	var used_names: Dictionary = {}
 	for child in scene_root.get_children():
+		# The preview usually has the same name, but it isn't part of the scene
 		if child != scene_builder_temp:
-			all_names.append(child.name)
-			all_names.append_array(SceneBuilderToolbox.get_all_node_names(child))
-	node.name = SceneBuilderToolbox.increment_name_until_unique(new_name, all_names)
+			used_names[str(child.name)] = true
+			for descendant_name in SceneBuilderToolbox.get_all_node_names(child):
+				used_names[str(descendant_name)] = true
+	return used_names
 
 
 func perform_raycast_with_exclusion(exclude_rids: Array[RID] = []) -> Dictionary:
@@ -1000,6 +1103,9 @@ func perform_raycast_with_exclusion(exclude_rids: Array[RID] = []) -> Dictionary
 func refresh_preview_instance_rid_array() -> void:
 	preview_instance_rid_array.clear()
 	populate_preview_instance_rid_array(preview_instance)
+	for coordinates: Vector2i in tiles:
+		if coordinates != Vector2i.ZERO:
+			populate_preview_instance_rid_array(tiles[coordinates]["node"])
 
 
 func populate_preview_instance_rid_array(instance: Node) -> void:
@@ -1053,6 +1159,161 @@ func _update_grid_columns(grid: GridContainer) -> void:
 	var separation: int = grid.get_theme_constant("h_separation")
 	var width: float = grid.get_parent().size.x
 	grid.columns = maxi(MIN_GRID_COLUMNS, floori((width + separation) / (ITEM_BUTTON_SIZE + separation)))
+
+
+# ---- Tiling ------------------------------------------------------------------
+
+
+## Starts a line or an area of items, which grows until the mouse button is released.
+func start_tiling(is_area: bool) -> void:
+	var surface: Dictionary = _find_surface_under_mouse()
+	if surface.is_empty():
+		print("[SceneBuilderDock] Raycast missed, items must be instantiated on a StaticBody with a CollisionShape")
+		return
+	
+	_put_on_surface(preview_instance, surface, random_offset_y)
+	if absf(surface["normal"].y) < 0.7 and not btn_use_surface_normal.button_pressed:
+		# On a wall, looking for the surface below each tile would find the floor instead
+		surface["is_collider"] = false
+	tile_anchor = surface
+	
+	var normal: Vector3 = _get_tiling_normal()
+	var start: Variant = _intersect_mouse_with_tiling_plane()
+	if start == null:
+		return
+	tile_drag_start = start
+	
+	_set_tile_directions(normal)
+	tiles = {Vector2i.ZERO: {"node": preview_instance, "surface": surface}}
+	tile_rolls = {}
+	is_tiling_area = is_area
+	is_tiling = true
+
+
+func cancel_tiling() -> void:
+	is_tiling = false
+	_set_tile_count(Vector2i.ZERO)
+	tiles = {}
+	tile_rolls = {}
+
+
+func place_tiles() -> void:
+	var global_transforms: Array[Transform3D] = []
+	for coordinates: Vector2i in tiles:
+		global_transforms.append(tiles[coordinates]["node"].global_transform)
+	cancel_tiling()
+	_instantiate_selected_item(global_transforms, "Tile selected item")
+	reroll_random_settings()
+
+
+func _get_tiling_normal() -> Vector3:
+	return tile_anchor["normal"] if btn_use_surface_normal.button_pressed else Vector3.UP
+
+
+func _intersect_mouse_with_tiling_plane() -> Variant:
+	var mouse_position: Vector2 = viewport.get_mouse_position()
+	var plane := Plane(_get_tiling_normal(), tile_anchor["position"])
+	return plane.intersects_ray(camera.project_ray_origin(mouse_position), camera.project_ray_normal(mouse_position))
+
+
+## Tiles follow the sides of the item, so that rotated items still line up.
+func _set_tile_directions(normal: Vector3) -> void:
+	var has_random_rotation: bool = selected_item_data["use_random_rotation"]
+	
+	# Each tile gets its own rotation in that case, so there are no sides to follow
+	var axes: Basis = Basis.IDENTITY if has_random_rotation else preview_instance.global_basis.orthonormalized()
+	
+	# Use the two axes that are the most parallel to the surface
+	var candidates: Array[Vector3] = [axes.x, axes.z, axes.y]
+	candidates.sort_custom(func(a: Vector3, b: Vector3) -> bool: return absf(a.dot(normal)) < absf(b.dot(normal)) - 0.001)
+	var first: Vector3 = candidates[0].slide(normal).normalized()
+	tile_directions = [first, normal.cross(first).normalized()]
+	
+	var size: Vector3 = SceneBuilderToolbox.get_scene_dimensions(selected_item_data["uid"])
+	if size == Vector3.ZERO:
+		size = Vector3.ONE
+	size *= preview_instance.global_basis.get_scale()
+	
+	for i in 2:
+		var extent: float
+		if has_random_rotation:
+			extent = maxf(size.x, size.z)
+		else:
+			extent = absf(axes.x.dot(tile_directions[i])) * size.x \
+					+ absf(axes.y.dot(tile_directions[i])) * size.y \
+					+ absf(axes.z.dot(tile_directions[i])) * size.z
+		extent += spinbox_tile_gap.value
+		if is_position_snapped():
+			# Models are rarely exact, a wall of 4.02 m should still follow a grid of 1 m
+			extent = maxf(spinbox_translate_snap.value, snappedf(extent, spinbox_translate_snap.value))
+		tile_spacing[i] = maxf(MIN_TILE_SPACING, extent)
+
+
+func _update_tiles() -> void:
+	# Null when looking away from the plane, keep what we have
+	var position: Variant = _intersect_mouse_with_tiling_plane()
+	if position == null:
+		return
+	
+	var drag: Vector3 = position - tile_drag_start
+	var distances := Vector2(drag.dot(tile_directions[0]), drag.dot(tile_directions[1]))
+	if not is_tiling_area:
+		# Otherwise a thin fence would get a second row with the slightest movement
+		distances[distances.abs().min_axis_index()] = 0
+	
+	# Clamped first, the horizon is very far away
+	var count := Vector2i((distances / tile_spacing).clampf(-MAX_TILES, MAX_TILES).round())
+	count.x = clampi(count.x, 1 - MAX_TILES, MAX_TILES - 1)
+	var max_rows: int = MAX_TILES / (absi(count.x) + 1)
+	count.y = clampi(count.y, 1 - max_rows, max_rows - 1)
+	_set_tile_count(count)
+
+
+## Shows the tiles from (0, 0) to the given coordinates, which may be negative.
+func _set_tile_count(last: Vector2i) -> void:
+	for coordinates: Vector2i in tiles.keys():
+		if not Rect2i(Vector2i.ZERO, last).abs().grow_individual(0, 0, 1, 1).has_point(coordinates):
+			var node: Node = tiles[coordinates]["node"]
+			node.get_parent().remove_child(node)
+			node.queue_free()
+			tiles.erase(coordinates)
+	
+	refresh_preview_instance_rid_array()
+	var step: Vector2i = last.sign()
+	for y in absi(last.y) + 1:
+		for x in absi(last.x) + 1:
+			var coordinates: Vector2i = Vector2i(x, y) * step
+			if tiles.has(coordinates):
+				continue
+			# Its neighbor is one step closer to the first tile, and always exists already
+			var neighbor: Vector2i = coordinates - (Vector2i(step.x, 0) if x > 0 else Vector2i(0, step.y))
+			if not _add_tile(coordinates, neighbor):
+				return
+
+
+func _add_tile(coordinates: Vector2i, neighbor: Vector2i) -> bool:
+	var node: Node3D = get_instance_from_path(selected_item_data["uid"])
+	if node == null:
+		return false
+	
+	if not tile_rolls.has(coordinates):
+		tile_rolls[coordinates] = {"basis": _roll_basis(preview_instance.basis), "offset_y": _roll_vertical_offset()}
+	
+	# Walk along the surface from the neighbor, so that rows can follow hills
+	var difference: Vector2i = coordinates - neighbor
+	var step: Vector3 = tile_directions[0] * difference.x * tile_spacing.x + tile_directions[1] * difference.y * tile_spacing.y
+	var from: Dictionary = tiles[neighbor]["surface"]
+	var up: Vector3 = _get_tiling_normal()
+	if not btn_use_surface_normal.button_pressed and tile_anchor["normal"].y < -0.7:
+		up = Vector3.DOWN # Below a ceiling
+	var surface: Dictionary = _follow_surface(from, from["position"] + step, up, step.length())
+	
+	scene_builder_temp.add_child(node)
+	node.basis = tile_rolls[coordinates]["basis"]
+	_put_on_surface(node, surface, tile_rolls[coordinates]["offset_y"])
+	populate_preview_instance_rid_array(node)
+	tiles[coordinates] = {"node": node, "surface": surface}
+	return true
 
 
 # ---- Adding and removing items -----------------------------------------------
@@ -1170,7 +1431,8 @@ func place_fence() -> void:
 	for piece_name in fence_piece_names:
 		var piece: Dictionary = items_by_collection[selected_collection_name][piece_name]
 		var dimensions := SceneBuilderToolbox.get_scene_dimensions(piece["uid"])
-		if dimensions != Vector3.ZERO:
+		# The length decides the distance to the next piece
+		if maxf(dimensions.x, dimensions.z) > 0:
 			valid_pieces.append({"name": piece_name, "data": piece, "dimensions": dimensions})
 		else:
 			printerr("[SceneBuilderDock] Skipping '", piece_name, "' - no measurable geometry")
@@ -1284,30 +1546,45 @@ func place_fence() -> void:
 	print("[SceneBuilderDock] Placed ", pieces_placed, " fence pieces")
 
 
+func _roll_vertical_offset() -> float:
+	return rng.randf_range(selected_item_data["random_offset_y_min"], selected_item_data["random_offset_y_max"])
+
+
+## Replaces the rotation and scale with random ones, if the item uses those.
+func _roll_basis(basis: Basis) -> Basis:
+	var rotation: Basis = basis.orthonormalized()
+	var scale: Vector3 = basis.get_scale()
+	
+	if selected_item_data["use_random_rotation"]:
+		rotation = Basis.from_euler(Vector3(
+			deg_to_rad(rng.randf_range(0, selected_item_data["random_rot_x"])),
+			deg_to_rad(rng.randf_range(0, selected_item_data["random_rot_y"])),
+			deg_to_rad(rng.randf_range(0, selected_item_data["random_rot_z"]))
+		))
+	if selected_item_data["use_random_scale"]:
+		scale = Vector3.ONE * rng.randf_range(selected_item_data["random_scale_min"], selected_item_data["random_scale_max"])
+	
+	return rotation * Basis.from_scale(scale)
+
+
+## Changes what is random about the item, and keeps what the user has set by hand.
+func reroll_random_settings() -> void:
+	if not is_instance_valid(preview_instance):
+		return
+	random_offset_y = _roll_vertical_offset()
+	preview_instance.basis = _roll_basis(preview_instance.basis)
+	original_preview_basis = preview_instance.basis
+	original_preview_scale = preview_instance.scale
+
+
+## Also resets the rotation, scale, and offset that the user has set by hand.
 func reroll_preview_instance_transform() -> void:
 	if preview_instance == null:
 		printerr("[SceneBuilderDock] preview_instance is null inside reroll_preview_instance_transform()")
 		return
 	
-	random_offset_y = rng.randf_range(selected_item_data["random_offset_y_min"], selected_item_data["random_offset_y_max"])
-	
-	if selected_item_data["use_random_scale"]:
-		var random_scale: float = rng.randf_range(selected_item_data["random_scale_min"], selected_item_data["random_scale_max"])
-		original_preview_scale = Vector3(random_scale, random_scale, random_scale)
-	else:
-		original_preview_scale = Vector3(1, 1, 1)
-	
-	preview_instance.scale = original_preview_scale
-	
-	if selected_item_data["use_random_rotation"]:
-		var x_rot: float = rng.randf_range(0, selected_item_data["random_rot_x"])
-		var y_rot: float = rng.randf_range(0, selected_item_data["random_rot_y"])
-		var z_rot: float = rng.randf_range(0, selected_item_data["random_rot_z"])
-		preview_instance.rotation = Vector3(deg_to_rad(x_rot), deg_to_rad(y_rot), deg_to_rad(z_rot))
-		original_preview_basis = preview_instance.basis
-	else:
-		preview_instance.rotation = Vector3(0, 0, 0)
-		original_preview_basis = preview_instance.basis
+	preview_instance.basis = Basis.IDENTITY
+	reroll_random_settings()
 	
 	pos_offset = Vector3.ZERO
 	rot_offset = 0
@@ -1447,6 +1724,16 @@ func reset_indicators() -> void:
 	lbl_indicator_y.self_modulate = Color.WHITE
 	lbl_indicator_z.self_modulate = Color.WHITE
 	lbl_indicator_scale.self_modulate = Color.WHITE
+
+
+## Items don't snap when they follow the surface normal, or in local space.
+func is_position_snapped() -> bool:
+	return checkbox_snap_enabled.button_pressed and not btn_use_local_space.button_pressed and not btn_use_surface_normal.button_pressed
+
+
+## Offsets snap by themselves, so that they can raise an item by exact steps from any height.
+func _get_snapped_offset(offset: Vector3) -> Vector3:
+	return snap_position_to_grid(offset) if is_position_snapped() else offset
 
 
 func snap_position_to_grid(position: Vector3) -> Vector3:

@@ -1,0 +1,5 @@
+# Left out of the zip files that GitHub makes, which are used by the Asset
+# Library and by the updater
+/.gitattributes export-ignore
+/Documentation export-ignore
+/tests export-ignore

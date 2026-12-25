@@ -29,18 +29,12 @@ func execute(root_dir: String):
 	
 	print("[Create Scene Builder Items] Requesting user input...")
 
-	var create_items_scene_path = SceneBuilderToolbox.find_resource_with_dynamic_path("scene_builder_create_items.tscn")
-	if create_items_scene_path == "":
-		printerr("[Create Scene Builder Items] Could not find scene_builder_create_items.tscn")
-		done.emit()
-		return
-	
 	popup_instance = PopupPanel.new()
 	add_child(popup_instance)
 	# Also when dismissed by clicking elsewhere
 	popup_instance.popup_hide.connect(done.emit)
 	
-	var create_items_scene := load(create_items_scene_path)
+	var create_items_scene := load(SceneBuilderToolbox.ADDON_DIR + "scene_builder_create_items.tscn")
 	create_items = create_items_scene.instantiate()
 	popup_instance.add_child(create_items)
 	popup_instance.call_deferred("popup_centered", Vector2(500, 300))
