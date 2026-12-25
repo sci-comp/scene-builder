@@ -57,14 +57,15 @@ static func increment_name_until_unique(new_name : String, all_names : Variant) 
 static func is_scene_file(path: String) -> bool:
 	return path.get_extension().to_lower() in ResourceLoader.get_recognized_extensions_for_type("PackedScene")
 
-## Returns the scene files in the given paths. Folders (paths ending with a slash)
-## are searched, but not their subfolders.
+## Replaces folders (paths ending with a slash) with the scenes inside of them, but not
+## the ones in their subfolders.
 static func find_scene_files(paths: PackedStringArray) -> PackedStringArray:
 	var scene_paths: PackedStringArray = []
 	for path in paths:
 		if path.ends_with("/"):
 			for file_name in DirAccess.get_files_at(path):
-				if is_scene_file(file_name):
+				# By type, since a .res or .glb file may also be a mesh or an animation
+				if EditorInterface.get_resource_filesystem().get_file_type(path.path_join(file_name)) == "PackedScene":
 					scene_paths.append(path.path_join(file_name))
 		else:
 			scene_paths.append(path)
@@ -91,7 +92,7 @@ static func get_forward_axis_rotation(axis: ForwardAxis) -> Basis:
 			return Basis.IDENTITY
 
 ## Gets the dimensions of a scene by instantiating it temporarily and calculating AABB.
-## Returns Vector3.ZERO if the scene has no measurable geometry.
+## Returns Vector3.ZERO if the scene has no measurable geometry. Hidden nodes are ignored.
 static func get_scene_dimensions(uid: String) -> Vector3:
 	var uid_int: int = ResourceUID.text_to_id(uid)
 	
@@ -132,9 +133,19 @@ static func get_scene_dimensions(uid: String) -> Vector3:
 
 ## The scene isn't inside the tree, so global transforms are not available here.
 static func _collect_aabbs(node: Node, transform: Transform3D, aabbs: Array[AABB]) -> void:
+	if node is Node3D and not node.visible:
+		return
+	
 	# Lights and particles have bounds too, but those are not the size of the item.
-	# Flat meshes have a surface, but no volume.
 	var is_geometry: bool = node is GeometryInstance3D and not node is GPUParticles3D and not node is CPUParticles3D
+	if node is CSGShape3D:
+		# The root shape includes the others, which may also be holes. It has no bounds
+		# until the next frame, unless we update it. There is no public method for this.
+		is_geometry = node.is_root_shape()
+		if is_geometry and node.has_method("_update_shape"):
+			node._update_shape()
+	
+	# Flat meshes have a surface, but no volume
 	if is_geometry and node.get_aabb().has_surface():
 		aabbs.append(transform * node.get_aabb())
 	

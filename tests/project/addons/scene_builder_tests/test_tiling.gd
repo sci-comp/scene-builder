@@ -97,6 +97,14 @@ func test_tile_gap_and_snap() -> void:
 	await start_drag(Vector3(11, 0, 4))
 	press_mouse(MOUSE_BUTTON_LEFT, false)
 	check_equal(positions(), [Vector3(3, 0, 4), Vector3(7, 0, 4), Vector3(11, 0, 4)], "rounded to the grid")
+	undo_history().undo()
+	# 4.4 m would overlap in a grid of 4 m
+	dock.spinbox_tile_gap.value = 0.4
+	aim_at(Vector3(3, 0, 4))
+	await frames()
+	await start_drag(Vector3(8, 0, 4))
+	press_mouse(MOUSE_BUTTON_LEFT, false)
+	check_equal(positions(), [Vector3(3, 0, 4), Vector3(8, 0, 4)], "rounded up")
 	dock.spinbox_tile_gap.value = 0
 
 
@@ -112,12 +120,84 @@ func test_tile_follows_the_ground() -> void:
 		check(absf(node.position.y - expected) < 0.01, "height at x = %s is %s, not %s" % [node.position.x, node.position.y, expected])
 
 
+func heights() -> Array:
+	return placed().map(func(node: Node3D) -> float: return snappedf(node.global_position.y, 0.01))
+
+
+func test_tile_below_a_ceiling() -> void:
+	add_box("Ceiling", Vector3(100, 0.2, 100), Vector3(0, 3, 0))
+	await start_placement()
+	camera.global_position.y = 2.5
+	await start_drag(Vector3(15, 0, 4))
+	press_mouse(MOUSE_BUTTON_LEFT, false)
+	check_equal(heights(), [0.0, 0.0, 0.0, 0.0], "heights")
+
+
+func test_tile_over_a_crate() -> void:
+	# Solid down to the floor, so the item can't be below it
+	add_box("Crate", Vector3(2, 1.5, 2), Vector3(11, 0.75, 4))
+	await start_placement()
+	await start_drag(Vector3(15, 0, 4))
+	press_mouse(MOUSE_BUTTON_LEFT, false)
+	check_equal(heights(), [0.0, 0.0, 1.5, 0.0], "heights")
+
+
+func test_tile_along_a_bridge() -> void:
+	# 20 cm thick, 25 degrees steep, and nothing but air below
+	var bridge: Node3D = add_box("Bridge", Vector3(40, 0.2, 4), Vector3(0, 3, 4))
+	bridge.rotation.z = deg_to_rad(25)
+	await start_placement()
+	await start_drag(Vector3(11, 0, 4))
+	press_mouse(MOUSE_BUTTON_LEFT, false)
+	check_equal(placed().size(), 3, "placed")
+	for node: Node3D in placed():
+		var expected: float = 3 + 0.1 / cos(deg_to_rad(25)) + tan(deg_to_rad(25)) * node.position.x
+		check(absf(node.position.y - expected) < 0.01, "height at x = %s is %s, not %s" % [node.position.x, node.position.y, expected])
+
+
+func test_tile_from_the_floor_onto_a_ramp() -> void:
+	# Its lower end touches the floor at x = 5. The post is 1 m tall, and has no room below.
+	var ramp: Node3D = add_box("Ramp", Vector3(20, 0.2, 4), Vector3.ZERO)
+	ramp.rotation.z = deg_to_rad(10)
+	ramp.position = Vector3(5, -0.1, 4) + ramp.basis.x * 10
+	await start_placement()
+	await start_drag(Vector3(15, 0, 4))
+	press_mouse(MOUSE_BUTTON_LEFT, false)
+	check_equal(heights()[0], 0.0, "first")
+	for node: Node3D in placed().slice(1):
+		check(node.position.y > 0.3, "below the ramp at x = %s: %s" % [node.position.x, node.position.y])
+
+
+func test_tile_over_hills() -> void:
+	# A ridge along z, 45 degrees on both sides, with the floor inside of it
+	var map := HeightMapShape3D.new()
+	map.map_width = 21
+	map.map_depth = 21
+	var data: PackedFloat32Array = []
+	for z in 21:
+		for x in 21:
+			data.append(7.0 - absf(x - 10))
+	map.map_data = data
+	add_body("Hills", map, Vector3(9, 0, 4))
+	await start_placement()
+	await start_drag(Vector3(15, 0, 4))
+	press_mouse(MOUSE_BUTTON_LEFT, false)
+	check_equal(heights(), [1.0, 5.0, 5.0, 1.0], "heights")
+
+
 func test_tile_random_items() -> void:
 	await start_placement({"use_random_rotation": true})
 	await start_drag(Vector3(15, 0, 4))
 	press_mouse(MOUSE_BUTTON_LEFT, false)
 	check_equal(positions(), [Vector3(3, 0, 4), Vector3(7, 0, 4), Vector3(11, 0, 4), Vector3(15, 0, 4)], "positions")
 	check(placed()[0].rotation.y != placed()[1].rotation.y, "the same rotation twice")
+
+
+func test_tile_random_scale_leaves_room_for_the_largest() -> void:
+	await start_placement({"use_random_scale": true, "random_scale_min": 0.5, "random_scale_max": 1.5})
+	await start_drag(Vector3(15, 0, 4))
+	press_mouse(MOUSE_BUTTON_LEFT, false)
+	check_equal(positions(), [Vector3(3, 0, 4), Vector3(9, 0, 4), Vector3(15, 0, 4)], "positions")
 
 
 func test_tile_with_surface_normal() -> void:
@@ -129,26 +209,81 @@ func test_tile_with_surface_normal() -> void:
 	check_equal(positions(), [Vector3(3, 0, 4), Vector3(7, 0, 4), Vector3(11, 0, 4)], "positions")
 
 
+func test_tiles_have_the_same_orientation() -> void:
+	await start_placement()
+	dock.btn_use_surface_normal.button_pressed = true
+	for axis: String in ["x", "y", "z"]:
+		dock.get("btn_surface_normal_" + axis).button_pressed = true
+		aim_at(Vector3(3, 0, 4))
+		await frames()
+		await start_drag(Vector3(15, 0, 4))
+		press_mouse(MOUSE_BUTTON_LEFT, false)
+		check(placed().size() > 2, "placed: %d, axis %s" % [placed().size(), axis])
+		for node: Node3D in placed():
+			check(node.basis.is_equal_approx(placed()[0].basis), "rotation, axis " + axis)
+		undo_history().undo()
+	dock.btn_surface_normal_y.button_pressed = true
+
+
+func test_tile_cancel_with_hotkeys_disabled() -> void:
+	await start_placement()
+	dock.config.disable_hotkeys = true
+	await start_drag(Vector3(15, 0, 4))
+	press_key(KEY_ESCAPE)
+	dock.config.disable_hotkeys = false
+	check(not dock.is_tiling, "still tiling")
+	check(dock.placement_mode_enabled, "placement mode ended")
+
+
 func test_tile_limit() -> void:
 	await start_placement()
 	await start_drag(Vector3(100000, 0, 100000), true)
-	check(previews() <= dock.MAX_TILES, "previews: %d" % previews())
+	check_equal(previews(), dock.MAX_TILES, "previews")
+	check(dock.tiles.has(Vector2i(15, -15)), "not a square")
+	# 2 rows of 200 posts, the short side is kept
+	aim_at(Vector3(3 + 4 * 199, 0, 5))
+	await frames()
+	check(dock.tiles.has(Vector2i(127, -1)), "not 128 x 2")
+	check_equal(previews(), dock.MAX_TILES, "previews in 2 rows")
 	press_key(KEY_ESCAPE)
 
 
-func test_tile_size_ignores_lights() -> void:
-	var scene: Node3D = add_node(Node3D.new(), "Lamp")
-	var mesh: MeshInstance3D = add_node(MeshInstance3D.new(), "Mesh", scene)
-	mesh.mesh = PlaneMesh.new() # 2 x 2 m, without any volume
-	add_node(OmniLight3D.new(), "Light", scene).omni_range = 30
-	for child in scene.get_children():
-		child.owner = scene
-	var packed := PackedScene.new()
-	packed.pack(scene)
-	ResourceSaver.save(packed, "res://props/lamp_test.tscn")
+func test_tile_size() -> void:
 	var toolbox: GDScript = load(addon + "scene_builder_toolbox.gd")
-	var id: int = ResourceUID.create_id()
-	ResourceUID.add_id(id, "res://props/lamp_test.tscn")
-	check_near(toolbox.get_scene_dimensions(ResourceUID.id_to_text(id)), Vector3(2, 0, 2), "size")
-	ResourceUID.remove_id(id)
-	DirAccess.remove_absolute("res://props/lamp_test.tscn")
+	var path: String = "res://props/size_test.tscn"
+	
+	var flat := MeshInstance3D.new()
+	flat.mesh = PlaneMesh.new() # 2 x 2 m, without any volume
+	var light := OmniLight3D.new()
+	light.omni_range = 30
+	var hidden := MeshInstance3D.new()
+	hidden.mesh = BoxMesh.new()
+	hidden.scale = Vector3(10, 10, 10)
+	hidden.visible = false
+	save_scene(path, [flat, light, hidden])
+	check_near(toolbox.get_scene_dimensions(uid_of(path)), Vector3(2, 0, 2), "size without the light and the hidden mesh")
+	
+	var box := CSGBox3D.new()
+	box.size = Vector3(4, 2, 0.5)
+	save_scene(path, [box])
+	check_near(toolbox.get_scene_dimensions(uid_of(path)), Vector3(4, 2, 0.5), "size of a CSG shape")
+	remove_file(path)
+
+
+func test_tile_csg_with_a_hole() -> void:
+	var path: String = "res://props/csg_test.tscn"
+	var box := CSGBox3D.new()
+	box.size = Vector3(3, 2, 1)
+	box.use_collision = true
+	var hole := CSGBox3D.new()
+	hole.size = Vector3(1, 1, 9)
+	hole.operation = CSGShape3D.OPERATION_SUBTRACTION
+	box.add_child(hole)
+	save_scene(path, [box])
+	await start_placement({}, path)
+	await start_drag(Vector3(9, 0, 6), true)
+	press_mouse(MOUSE_BUTTON_LEFT, false, true, true)
+	check_equal(placed(root, path).size(), 9, "placed")
+	for item: Node3D in placed(root, path):
+		check(absf(item.position.y) < 0.01, "height: %s" % item.position)
+	remove_file(path)

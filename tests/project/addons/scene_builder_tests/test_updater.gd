@@ -59,6 +59,61 @@ func test_install() -> void:
 	check_equal([version["branch"], version["commit"]], ["test/branch", "abc"], "installed version")
 
 
+func test_failed_install_is_undone() -> void:
+	reset()
+	write("plugin.cfg", "old")
+	write("Commands/a.gd", "old")
+	write("installed_version.cfg", "old")
+	# Nothing can be written there
+	DirAccess.make_dir_recursive_absolute(TARGET + "blocked.gd")
+	var error: String = updater.install(make_update({"plugin.cfg": "new", "New/added.gd": "new", "blocked.gd": "new"}), TARGET, BACKUP)
+	check(error.contains("blocked.gd") and error.contains("was restored"), "message: " + error)
+	check_equal(Array(updater._list_files(TARGET)), ["installed_version.cfg", "plugin.cfg", "Commands/a.gd"], "files")
+	check_equal(read(TARGET + "plugin.cfg"), "old", "changed file")
+	check_equal(read(TARGET + "installed_version.cfg"), "old", "installed version")
+	DirAccess.remove_absolute(TARGET + "blocked.gd")
+	check_equal(updater.install(make_update({"plugin.cfg": "new"}), TARGET, BACKUP), "", "error of the next update")
+	check_equal(read(BACKUP + "plugin.cfg"), "old", "backup")
+
+
+func test_backup_survives_a_failed_restore() -> void:
+	reset()
+	write("plugin.cfg", "good")
+	write("a.gd", "good")
+	var update: Dictionary = make_update({"plugin.cfg": "new", "blocked.gd": "new"})
+	DirAccess.make_dir_recursive_absolute(TARGET + "blocked.gd")
+	updater.install(update, TARGET, BACKUP)
+	# As if the editor had been closed halfway, with a file that can't be restored
+	write("plugin.cfg", "damaged")
+	DirAccess.remove_absolute(TARGET + "a.gd")
+	DirAccess.make_dir_recursive_absolute(TARGET + "a.gd")
+	FileAccess.open(BACKUP + "unfinished_update", FileAccess.WRITE).close()
+	var error: String = updater.install(update, TARGET, BACKUP)
+	check(error.contains("could not be restored either (a.gd)"), "message: " + error)
+	check_equal(read(BACKUP + "plugin.cfg"), "good", "backup after two failed updates")
+	DirAccess.remove_absolute(TARGET + "a.gd")
+	error = updater.install(update, TARGET, BACKUP)
+	check(error.contains("was restored"), "message: " + error)
+	check_equal([read(TARGET + "plugin.cfg"), read(TARGET + "a.gd")], ["good", "good"], "restored files")
+	check(not FileAccess.file_exists(BACKUP + "unfinished_update"), "still marked as unfinished")
+	DirAccess.remove_absolute(TARGET + "blocked.gd")
+
+
+func test_repositories_and_links_are_not_updated() -> void:
+	reset()
+	var update: Dictionary = make_update({"plugin.cfg": "new"})
+	write("plugin.cfg", "old")
+	check_equal(updater.find_folder_problem(TARGET), "", "problem with a normal folder")
+	var link: String = "res://.godot/update_test/link"
+	check_equal(DirAccess.open("res://").create_link(ProjectSettings.globalize_path(TARGET), link), OK, "creating a link")
+	check(updater.install(update, link + "/", BACKUP).contains("is a link"), "updated a link")
+	DirAccess.remove_absolute(link)
+	write(".git/HEAD", "ref")
+	check(updater.install(update, TARGET, BACKUP).contains("git repository"), "updated a repository")
+	check_equal(read(TARGET + ".git/HEAD"), "ref", ".git")
+	check_equal(read(TARGET + "plugin.cfg"), "old", "file")
+
+
 func test_icon_studio_is_updated_until_the_user_changes_it() -> void:
 	reset()
 	write("plugin.cfg", "old")

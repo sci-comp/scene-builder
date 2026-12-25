@@ -91,6 +91,10 @@ Open the Misc tab in the scene builder dock, choose a branch, then press "Update
 - The previous files are copied to `res://.godot/scene_builder_backup/`.
 - All open scenes are saved, and the editor restarts.
 
+If a branch doesn't work at all, then the update button may be gone too. To go back, close Godot, delete everything in `addons/scene_builder/`, and copy the contents of `.godot/scene_builder_backup/` into it. The `.godot` folder is hidden on some systems. The backup is replaced by the next update.
+
+If `res://addons/scene_builder/` is a git repository, or a link to another folder, then the update is refused and nothing is changed.
+
 GitHub is only contacted when you open the Misc tab, or press "Update".
 
 > [!NOTE]
@@ -195,7 +199,7 @@ Dropping a folder adds the scenes inside of it, but not the ones in its subfolde
 
 Use this command to add items with random rotation, scale, or vertical offset, or to change the settings of items that are already in a collection.
 
-1. Select one or more scenes in FileSystem.
+1. Select one or more scenes in FileSystem. Selecting a folder adds the scenes inside of it, but not the ones in its subfolders.
 2. Run the "Create scene builder items" command by opening the command palette (backtick) and typing "Create scene builder items"
 3. Fill out the fields in the popup window, then hit okay. When turned on, rotation defaults to 0 to 360 degrees around the y axis, and scale to 0.9 to 1.1.
 
@@ -241,9 +245,7 @@ By default, new items are instantiated as children of the scene root. Use the pa
 
 #### Use Surface Normal
 
-Instantiated items will align their Y axis with the specified orientation when the checkbox "Surface normal" is toggled on.
-
-Due to gimbal lock, you may notice that the preview item will often acquire orientations with undesired offsets. Press `5` to reset the item preview's orientation.
+When the checkbox "Surface normal" is toggled on, the item's X, Y, or Z axis points away from the surface, depending on the selected orientation. Press `5` to reset the item preview's orientation.
 
 #### Rotation Mode
 
@@ -268,16 +270,16 @@ To exit scale mode: left click to apply or right-click to cancel and restore the
 Hold Shift and drag to place a line of items. Hold Ctrl + Shift (Cmd + Shift on macOS) to fill an area instead, these keys may be pressed or released while dragging. Let go of the mouse button to place the items, or cancel with right-click or Escape. Undo removes all of them at once.
 
 - Tiles follow the sides of the item, so rotate it first to change the direction.
-- The distance between them is the size of the item's meshes, plus the "Tile gap" in the Snap tab. With snap enabled, the distance is rounded to the translation setting.
-- Tiles follow the ground, up to a slope of about 45 degrees.
-- Items with random settings get different ones for each tile. If the rotation is random, then the tiles follow the world axes.
+- The distance between them is the size of the item's visible meshes, plus the "Tile gap" in the Snap tab. With snap enabled, the distance is rounded up to a multiple of the translation setting, unless the item is only slightly larger.
+- Tiles follow the ground, up to a slope of about 45 degrees. They stay below ceilings, and on top of bridges.
+- Items with random settings get different ones for each tile. If the rotation is random, then the tiles follow the world axes. If the scale is random, then there is enough room for the largest scale.
 - At most 256 items are placed at once.
 
 ### Snap Mode
 
 Snapping only works in world space, and not while "Surface normal" is enabled.
 
-On floors and ceilings, items snap horizontally and stay on the surface, whatever its height. On walls, the height snaps as well. Offsets made with Shift + 1, 2, or 3 snap by themselves.
+Items always stay on the surface. On floors and ceilings they snap horizontally, and on walls they snap along the wall, including the height. Offsets made with Shift + 1, 2, or 3 snap by themselves.
 
 > [!NOTE]
 Snapping is disabled when "Use Local Space" is enabled in Godot's 3D toolbar.
@@ -317,7 +319,7 @@ The tests run inside a real editor, in a temporary project. They need bash and o
 
 `tests/run_tests.sh path/to/godot`
 
-Set `SCREEN=1` to run the tests for rendering, layout, and dragging instead.
+Set `SCREEN=1` to run the tests for rendering, layout, and dragging instead, or `JOLT=1` to use Jolt Physics.
 
 ## Contributors
 

@@ -92,6 +92,35 @@ func test_snapping_stays_on_the_surface() -> void:
 	check_near(dock.preview_instance.global_position, Vector3(-19, height, 0), "on a slope")
 
 
+func test_snapping_stays_on_walls() -> void:
+	# The side of this one is at x = 20.1
+	add_box("Wall", Vector3(0.2, 20, 20), Vector3(20, 0, 0))
+	await start_placement()
+	dock.checkbox_snap_enabled.button_pressed = true
+	aim_sideways(Vector3(20.1, 2.3, 3.4))
+	await frames()
+	check_near(dock.preview_instance.global_position, Vector3(20.1, 2, 3), "position")
+
+
+func test_snapping_below_a_ceiling() -> void:
+	add_box("Ceiling", Vector3(100, 0.2, 100), Vector3(0, 3, 0))
+	await start_placement()
+	dock.checkbox_snap_enabled.button_pressed = true
+	dock.spinbox_translate_snap.value = 4
+	aim_at(Vector3(3, 0, 4))
+	camera.global_position.y = 2.5
+	await frames()
+	check_near(dock.preview_instance.global_position, Vector3(4, 0, 4), "position")
+	dock.spinbox_translate_snap.value = 1
+
+
+## Looks along -x, from 5 m away.
+func aim_sideways(target: Vector3) -> void:
+	camera.global_transform = Transform3D(Basis(Vector3.UP, PI / 2), target + Vector3(5, 0, 0))
+	var origin: Vector3 = camera.project_ray_origin(viewport.get_mouse_position())
+	camera.global_position += Vector3(0, target.y - origin.y, target.z - origin.z)
+
+
 func test_snapping_keeps_the_plane_height() -> void:
 	await start_placement()
 	dock.checkbox_snap_enabled.button_pressed = true
@@ -112,6 +141,37 @@ func test_surface_normal_keeps_scale() -> void:
 		await frames(30)
 		check_near(dock.preview_instance.basis.get_scale(), Vector3(2, 2, 2), "scale, orientation " + orientation)
 	dock.btn_surface_normal_y.button_pressed = true
+
+
+func test_surface_normal_orientations() -> void:
+	var slope: Node3D = add_box("Slope", Vector3(40, 1, 40), Vector3(0, 5, 0))
+	slope.rotation.z = deg_to_rad(20)
+	await start_placement()
+	dock.btn_use_surface_normal.button_pressed = true
+	for axis in 3:
+		dock.get("btn_surface_normal_" + "xyz"[axis]).button_pressed = true
+		press_key(KEY_5)
+		await frames()
+		var basis: Basis = dock.preview_instance.basis
+		check_near(basis[axis], slope.basis.y, "axis " + "xyz"[axis])
+		await frames()
+		check(dock.preview_instance.basis.is_equal_approx(basis), "turns by itself, axis " + "xyz"[axis])
+		press_key(KEY_BRACKETRIGHT)
+		await frames()
+		check(not dock.preview_instance.basis.is_equal_approx(basis), "can't be turned, axis " + "xyz"[axis])
+	dock.btn_surface_normal_y.button_pressed = true
+
+
+func test_csg_preview_ignores_its_own_collision() -> void:
+	var box := CSGBox3D.new()
+	box.use_collision = true
+	save_scene("res://props/csg_test.tscn", [box])
+	await start_placement({}, "res://props/csg_test.tscn")
+	for i in 5:
+		await get_tree().physics_frame
+		await frames(1)
+		check_near(dock.preview_instance.global_position, Vector3(3, 0, 4), "position")
+	remove_file("res://props/csg_test.tscn")
 
 
 func test_offset_is_applied_once() -> void:
@@ -203,6 +263,20 @@ func test_release_off_the_surface_still_places() -> void:
 	press_mouse(MOUSE_BUTTON_LEFT, true)
 	aim_at(Vector3(1000, 0, 0))
 	press_mouse(MOUSE_BUTTON_LEFT, false)
+	check_equal(placed().size(), 1, "placed")
+
+
+func test_release_outside_of_the_viewport_still_places() -> void:
+	await start_placement()
+	press_mouse(MOUSE_BUTTON_LEFT, true)
+	var motion := InputEventMouseMotion.new()
+	motion.position = Vector2(-50, -50)
+	viewport.push_input(motion, true)
+	check(viewport.get_mouse_position().x < 0, "the mouse is still inside")
+	press_mouse(MOUSE_BUTTON_LEFT, false)
+	motion.position = Vector2.ZERO
+	viewport.push_input(motion, true)
+	check(not dock.is_dragging_to_rotate, "still rotating")
 	check_equal(placed().size(), 1, "placed")
 
 

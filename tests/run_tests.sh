@@ -6,13 +6,14 @@
 #   ADDON=<dir>    Test another copy of addons/scene_builder
 #   SCREEN=1       Run the tests for rendering, layout, and dragging instead. These need
 #                  a window that nothing else touches, so xvfb-run is used if installed.
+#   JOLT=1         Use Jolt Physics, which newer Godot versions use in new projects
 #   KEEP=<dir>     Keep the temporary projects and logs in this folder
 set -u
 
 here="$(cd "$(dirname "$0")" && pwd)"
 addon="${ADDON:-$here/../addons/scene_builder}"
 work="${KEEP:-$(mktemp -d)}"
-[ $# -gt 0 ] || { sed -n '2,12p' "$0"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,13p' "$0"; exit 2; }
 mkdir -p "$work"
 
 run() { # <godot> <directory>
@@ -21,6 +22,7 @@ run() { # <godot> <directory>
 	cp -r "$here/project" "$dir/project"
 	mkdir -p "$dir/project/addons/scene_builder"
 	cp -r "$addon/." "$dir/project/addons/scene_builder/"
+	[ -z "${JOLT:-}" ] || printf '\n[physics]\n\n3d/physics_engine="Jolt Physics"\n' >>"$dir/project/project.godot"
 
 	local args=(--headless) display=()
 	if [ -n "${SCREEN:-}" ]; then

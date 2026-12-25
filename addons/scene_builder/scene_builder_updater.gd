@@ -12,6 +12,9 @@ const TIMEOUT_SECONDS: float = 60.0
 
 const ADDON_DIR: String = SceneBuilderToolbox.ADDON_DIR
 const BACKUP_DIR: String = "res://.godot/scene_builder_backup/"
+# In the backup folder while the addon is being changed. If it's still there later, then
+# the addon may be incomplete, and must not replace the backup.
+const UNFINISHED_FILE: String = "unfinished_update"
 const DOWNLOAD_PATH: String = "res://.godot/scene_builder_update.zip"
 
 # Written after an update, there is none if the addon was installed in another way
@@ -94,6 +97,12 @@ func update_to_selected_branch() -> void:
 	if _is_busy or option_branch.selected < 0:
 		return
 	var branch: String = option_branch.get_item_text(option_branch.selected)
+	
+	# Also checked by install(), but there is no need to download anything
+	var problem: String = find_folder_problem()
+	if problem != "":
+		_notify("Nothing was changed. %s" % problem, EditorToaster.SEVERITY_ERROR)
+		return
 	
 	_set_busy(true)
 	var update: Dictionary = await download(branch)
@@ -247,9 +256,25 @@ static func get_installed_version(addon_dir: String = ADDON_DIR) -> Dictionary:
 	}
 
 
+## An update would delete the history of a git repository, or change files outside of the
+## project. Returns an empty string if there is no such problem.
+static func find_folder_problem(addon_dir: String = ADDON_DIR) -> String:
+	if FileAccess.file_exists(addon_dir + ".git") or DirAccess.dir_exists_absolute(addon_dir + ".git"):
+		return "%s is a git repository, use git to switch to another branch." % addon_dir
+	var folder: String = addon_dir.trim_suffix("/")
+	var parent := DirAccess.open(folder.get_base_dir())
+	if parent != null and parent.is_link(folder.get_file()):
+		return "%s is a link to another folder. Update that folder by hand instead." % addon_dir
+	return ""
+
+
 ## Makes the folder equal to the files of the update, apart from the user's own files.
 ## Returns an empty string, or a description of what went wrong.
 static func install(update: Dictionary, addon_dir: String = ADDON_DIR, backup_dir: String = BACKUP_DIR) -> String:
+	var problem: String = find_folder_problem(addon_dir)
+	if problem != "":
+		return "Nothing was changed. %s" % problem
+	
 	var files: Dictionary = update["files"].duplicate()
 	var old_files: PackedStringArray = _list_files(addon_dir)
 	
@@ -264,36 +289,74 @@ static func install(update: Dictionary, addon_dir: String = ADDON_DIR, backup_di
 			files.erase(ICON_STUDIO_FILE)
 			print("[SceneBuilderUpdater] Kept your %s. Delete it before updating to get the new one." % ICON_STUDIO_FILE)
 	
-	# Make sure that we can go back before changing anything
-	_delete_files(backup_dir, _list_files(backup_dir))
-	for path in old_files:
-		var contents: PackedByteArray = FileAccess.get_file_as_bytes(addon_dir + path)
-		var was_read: bool = not contents.is_empty() or FileAccess.get_open_error() == OK
-		if not was_read or not _write_file(backup_dir + path, contents):
-			return "Nothing was changed. Unable to copy %s to %s" % [path, backup_dir]
-	
-	for path: String in files:
-		if not _write_file(addon_dir + path, files[path]):
-			var error: String = "Unable to write %s" % path
-			for old_path in old_files:
-				_write_file(addon_dir + old_path, FileAccess.get_file_as_bytes(backup_dir + old_path))
-			return "%s. The previous version was restored, there is another copy in %s" % [error, backup_dir]
-	
-	# Scripts that were removed or renamed would otherwise clash with the new ones
-	var leftovers: PackedStringArray = []
-	for path in old_files:
-		if not files.has(path) and not path in [CONFIG_FILE, ICON_STUDIO_FILE, VERSION_FILE]:
-			leftovers.append(path)
-	_delete_files(addon_dir, leftovers)
-	
 	var version := ConfigFile.new()
 	version.set_value("installed", "branch", update["branch"])
 	version.set_value("installed", "commit", update["commit"])
 	version.set_value("installed", "icon_studio_md5", _get_md5(new_studio))
-	version.save(addon_dir + VERSION_FILE)
+	files[VERSION_FILE] = version.encode_to_text().to_utf8_buffer()
+	
+	# Make sure that we can go back before changing anything
+	if FileAccess.file_exists(backup_dir + UNFINISHED_FILE):
+		print("[SceneBuilderUpdater] The last update did not finish, keeping the backup from before it")
+	else:
+		_delete_files(backup_dir, _list_files(backup_dir))
+		for path in old_files:
+			var contents: PackedByteArray = FileAccess.get_file_as_bytes(addon_dir + path)
+			var was_read: bool = not contents.is_empty() or FileAccess.get_open_error() == OK
+			if not was_read or not _write_file(backup_dir + path, contents):
+				return "Nothing was changed. Unable to copy %s to %s" % [path, backup_dir]
+		if not _write_file(backup_dir + UNFINISHED_FILE, PackedByteArray()):
+			return "Nothing was changed. Unable to write to %s" % backup_dir
+	
+	var error: String = _replace_files(addon_dir, files, old_files)
+	if error != "":
+		var not_restored: PackedStringArray = _restore(addon_dir, backup_dir)
+		if not not_restored.is_empty():
+			return "%s. The previous version could not be restored either (%s). Close Godot, then copy the files in %s to %s by hand." % [
+					error, ", ".join(not_restored), ProjectSettings.globalize_path(backup_dir), ProjectSettings.globalize_path(addon_dir)]
+	DirAccess.remove_absolute(backup_dir + UNFINISHED_FILE)
+	if error != "":
+		return "%s. The previous version was restored." % error
 	
 	print("[SceneBuilderUpdater] Installed %s (%s)" % [update["branch"], update["commit"]])
 	return ""
+
+
+## Returns an empty string, or a description of what went wrong.
+static func _replace_files(addon_dir: String, files: Dictionary, old_files: PackedStringArray) -> String:
+	for path: String in files:
+		if not _write_file(addon_dir + path, files[path]):
+			return "Unable to write %s" % path
+	
+	# Scripts that were removed or renamed would otherwise clash with the new ones
+	var leftovers: PackedStringArray = []
+	for path in old_files:
+		if not files.has(path) and not path in [CONFIG_FILE, ICON_STUDIO_FILE]:
+			leftovers.append(path)
+	_delete_files(addon_dir, leftovers)
+	for path in leftovers:
+		if FileAccess.file_exists(addon_dir + path):
+			return "Unable to delete %s" % path
+	return ""
+
+
+## Makes the folder equal to the backup. Returns the files for which that failed.
+static func _restore(addon_dir: String, backup_dir: String) -> PackedStringArray:
+	var failed: PackedStringArray = []
+	var paths: PackedStringArray = _list_files(backup_dir)
+	paths.remove_at(paths.find(UNFINISHED_FILE))
+	for path in paths:
+		var contents: PackedByteArray = FileAccess.get_file_as_bytes(backup_dir + path)
+		# Most files are often unchanged, and writing to them could only do harm
+		if not _has_contents(addon_dir + path, contents) and not _write_file(addon_dir + path, contents):
+			failed.append(path)
+	
+	for path in _list_files(addon_dir):
+		if not paths.has(path):
+			_delete_files(addon_dir, [path])
+			if FileAccess.file_exists(addon_dir + path):
+				failed.append(path)
+	return failed
 
 
 static func _list_files(dir: String, sub_dir: String = "") -> PackedStringArray:
@@ -316,7 +379,13 @@ static func _write_file(path: String, contents: PackedByteArray) -> bool:
 	if file == null:
 		return false
 	file.store_buffer(contents)
-	return file.get_error() == OK
+	file.close()
+	# A full disk is often not reported as an error
+	return _has_contents(path, contents)
+
+
+static func _has_contents(path: String, contents: PackedByteArray) -> bool:
+	return FileAccess.file_exists(path) and FileAccess.get_file_as_bytes(path) == contents
 
 
 static func _delete_files(dir: String, paths: PackedStringArray) -> void:

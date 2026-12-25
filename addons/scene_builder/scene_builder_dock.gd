@@ -12,6 +12,12 @@ const MIN_GRID_COLUMNS: int = 4
 const MAX_TILES: int = 256
 const MIN_TILE_SPACING: float = 0.05
 
+# Less room than this between two surfaces is not a place for an item. When tiling, the
+# height of the item is used instead, but tall items should still stay below a ceiling.
+const MIN_CLEARANCE: float = 0.1
+const MAX_CLEARANCE: float = 1.0
+const MAX_SURFACES: int = 8
+
 # Transform mode started by each number key: [without shift, with shift]
 const TRANSFORM_MODE_KEYS: Dictionary = {
 	KEY_1: [TransformMode.ROTATION_X, TransformMode.POSITION_X],
@@ -146,6 +152,8 @@ var tile_anchor: Dictionary = {} # The surface below the first tile
 var tile_drag_start: Vector3 = Vector3.ZERO
 var tile_directions: Array[Vector3] = []
 var tile_spacing: Vector2 = Vector2.ONE
+var tile_clearance: float = MIN_CLEARANCE
+var is_tile_limit_reported: bool = false
 # Keys are Vector2i, with the first tile at (0, 0)
 var tiles: Dictionary = {} # {node, surface}, the first node is the preview itself
 var tile_rolls: Dictionary = {} # Kept until the drag ends, so that tiles don't flicker
@@ -335,36 +343,62 @@ func _find_surface_under_mouse() -> Dictionary:
 	if not is_position_snapped():
 		return surface
 	
-	var snapped_position: Vector3 = snap_position_to_grid(result.position)
-	if absf(result.normal.y) < 0.7:
-		# A wall, where the height should snap as well
-		surface["position"] = snapped_position
-		return surface
-	
-	# On floors and ceilings, stay on the surface. Rounding the height would leave the
-	# item floating above uneven ground, or sunk into it.
-	surface["position"] = Vector3(snapped_position.x, result.position.y, snapped_position.z)
-	if surface["is_collider"]:
-		surface = _follow_surface(surface, surface["position"], Vector3.UP * signf(result.normal.y), spinbox_translate_snap.value)
-	return surface
+	# Rounding every axis would leave the item floating next to the surface, or sunk into
+	# it. So move it back onto the surface: up or down for floors and ceilings, and
+	# sideways for walls.
+	var up: Vector3 = result.normal
+	if absf(up.y) >= 0.7:
+		up = Vector3.UP * signf(up.y)
+	return _follow_surface(surface, snap_position_to_grid(result.position), up, spinbox_translate_snap.value)
 
 
 ## Looks for the surface near a position, up to a slope of 45 degrees when the reach is
-## the distance from the previous position. If there is none, then the height stays the same.
-func _follow_surface(from: Dictionary, position: Vector3, up: Vector3, reach: float) -> Dictionary:
+## the distance from the previous position. If there is none, then the slope continues.
+func _follow_surface(from: Dictionary, position: Vector3, up: Vector3, reach: float, clearance: float = MIN_CLEARANCE) -> Dictionary:
 	var surface: Dictionary = from.duplicate()
-	surface["position"] = position
+	
+	# Where the surface is, if it's flat
+	var expected: Vector3 = position
+	var normal: Vector3 = from["normal"]
+	if normal.dot(up) > 0.7:
+		expected += up * (from["position"] - position).dot(normal) / normal.dot(up)
+	surface["position"] = expected
 	if not from["is_collider"]:
 		return surface
 	
-	# A little more, for rounding errors
-	var query := PhysicsRayQueryParameters3D.create(position + up * reach * 1.01, position - up * reach * 1.01)
-	query.exclude = preview_instance_rid_array
-	var result: Dictionary = physics_space.intersect_ray(query)
-	if not result.is_empty():
-		surface["position"] = result.position
-		surface["normal"] = result.normal
+	# There may be several, such as a floor below a ceiling, or a bridge above the ground.
+	# Stay on the one that we came from. The reach is a little longer, for rounding errors.
+	var start: Vector3 = position + up * reach * 1.01
+	var end: Vector3 = position - up * reach * 1.01
+	var above: Vector3 = start
+	var best_distance: float = INF
+	for i in MAX_SURFACES:
+		var hit: Dictionary = _intersect_ray(start, end)
+		if hit.is_empty():
+			break
+		var distance: float = absf((hit.position - expected).dot(up))
+		if distance < best_distance and (i == 0 or _has_room(hit.position, above, up, clearance)):
+			best_distance = distance
+			surface["position"] = hit.position
+			surface["normal"] = hit.normal
+		above = hit.position
+		start = hit.position - up * 0.01
 	return surface
+
+
+## False when the space between two surfaces is solid, such as the ground inside of a rock.
+func _has_room(position: Vector3, above: Vector3, up: Vector3, clearance: float) -> bool:
+	if (above - position).dot(up) <= clearance:
+		return false
+	# Rays don't hit what they start in, so this only finds the bottom of something
+	return not _intersect_ray(position + up * clearance, above).is_empty()
+
+
+func _intersect_ray(from: Vector3, to: Vector3) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(from, to)
+	query.exclude = preview_instance_rid_array
+	query.hit_back_faces = false
+	return physics_space.intersect_ray(query)
 
 
 func _put_on_surface(node: Node3D, surface: Dictionary, vertical_offset: float) -> void:
@@ -376,16 +410,7 @@ func _put_on_surface(node: Node3D, surface: Dictionary, vertical_offset: float) 
 	
 	node.global_position = position
 	if btn_use_surface_normal.button_pressed:
-		node.basis = _align_to_surface(node.basis, surface["normal"])
-
-
-func _align_to_surface(basis: Basis, normal: Vector3) -> Basis:
-	var quaternion := Quaternion(align_up(basis, normal).orthonormalized())
-	if btn_surface_normal_x.button_pressed:
-		quaternion = quaternion * Quaternion(Vector3(1, 0, 0), deg_to_rad(90))
-	elif btn_surface_normal_z.button_pressed:
-		quaternion = quaternion * Quaternion(Vector3(0, 0, 1), deg_to_rad(90))
-	return Basis(quaternion) * Basis.from_scale(basis.get_scale())
+		node.basis = align_up(node.basis, surface["normal"])
 
 
 func forward_3d_gui_input(event_camera: Camera3D, event: InputEvent) -> AfterGUIInput:
@@ -404,7 +429,7 @@ func forward_3d_gui_input(event_camera: Camera3D, event: InputEvent) -> AfterGUI
 		return _handle_mouse_motion(event)
 	elif event is InputEventMouseButton:
 		return _handle_mouse_button(event)
-	elif event is InputEventKey and not config.disable_hotkeys:
+	elif event is InputEventKey and (is_tiling or not config.disable_hotkeys):
 		_handle_key(event)
 	
 	return EditorPlugin.AFTER_GUI_INPUT_PASS
@@ -446,7 +471,13 @@ func _handle_mouse_motion(event: InputEventMouseMotion) -> AfterGUIInput:
 
 
 func _handle_mouse_button(event: InputEventMouseButton) -> AfterGUIInput:
-	# Before the check below, since a drag may end anywhere
+	# Both before the check below, since a drag may end anywhere
+	if is_dragging_to_rotate and event.button_index == MOUSE_BUTTON_LEFT and not event.is_pressed():
+		instantiate_selected_item_at_position()
+		_end_drag_rotation()
+		reroll_random_settings()
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
+	
 	if is_tiling:
 		if event.button_index == MOUSE_BUTTON_LEFT and not event.is_pressed():
 			_update_tiles()
@@ -461,23 +492,17 @@ func _handle_mouse_button(event: InputEventMouseButton) -> AfterGUIInput:
 	if mouse_pos.x < 0 or mouse_pos.y < 0 or mouse_pos.x > viewport.size.x or mouse_pos.y > viewport.size.y:
 		return EditorPlugin.AFTER_GUI_INPUT_PASS
 	
-	if event.button_index == MOUSE_BUTTON_LEFT:
-		if event.is_pressed():
-			if is_transform_mode_enabled():
-				original_preview_basis = preview_instance.basis
-				original_preview_scale = preview_instance.scale
-				end_transform_mode()
-				viewport.warp_mouse(original_mouse_position)
-			elif event.shift_pressed:
-				start_tiling(event.is_command_or_control_pressed())
-			else:
-				_start_drag_rotation()
-			return EditorPlugin.AFTER_GUI_INPUT_STOP
-		elif is_dragging_to_rotate:
-			instantiate_selected_item_at_position()
-			_end_drag_rotation()
-			reroll_random_settings()
-			return EditorPlugin.AFTER_GUI_INPUT_STOP
+	if event.button_index == MOUSE_BUTTON_LEFT and event.is_pressed():
+		if is_transform_mode_enabled():
+			original_preview_basis = preview_instance.basis
+			original_preview_scale = preview_instance.scale
+			end_transform_mode()
+			viewport.warp_mouse(original_mouse_position)
+		elif event.shift_pressed:
+			start_tiling(event.is_command_or_control_pressed())
+		else:
+			_start_drag_rotation()
+		return EditorPlugin.AFTER_GUI_INPUT_STOP
 	
 	elif event.button_index == MOUSE_BUTTON_RIGHT and event.is_pressed() and is_transform_mode_enabled():
 		cancel_transform_mode()
@@ -875,11 +900,12 @@ func align_up(node_basis, normal) -> Basis:
 	
 	match orientation:
 		"X":
-			cross1 = normal.cross(node_basis.y).normalized()
+			# From z, so that an item standing on a floor keeps its rotation around y
+			cross1 = node_basis.z.cross(normal).normalized()
 			if cross1.length_squared() < 0.001:
-				cross1 = normal.cross(arbitrary_vector).normalized()
-			cross2 = cross1.cross(normal).normalized()
-			result = Basis(normal, cross2, cross1)
+				cross1 = arbitrary_vector.cross(normal).normalized()
+			cross2 = normal.cross(cross1).normalized()
+			result = Basis(normal, cross1, cross2)
 		"Y":
 			cross1 = normal.cross(node_basis.z).normalized()
 			if cross1.length_squared() < 0.001:
@@ -1112,6 +1138,11 @@ func populate_preview_instance_rid_array(instance: Node) -> void:
 	# This function prevents us from trying to raycast against our preview item.
 	if instance is PhysicsBody3D:
 		preview_instance_rid_array.append(instance.get_rid())
+	elif instance is CSGShape3D and instance.has_method("_get_root_collision_instance"):
+		# There is no public method for this. Invalid when it has no collision.
+		var rid: RID = instance._get_root_collision_instance()
+		if rid.is_valid():
+			preview_instance_rid_array.append(rid)
 	
 	for child in instance.get_children():
 		populate_preview_instance_rid_array(child)
@@ -1187,6 +1218,7 @@ func start_tiling(is_area: bool) -> void:
 	tiles = {Vector2i.ZERO: {"node": preview_instance, "surface": surface}}
 	tile_rolls = {}
 	is_tiling_area = is_area
+	is_tile_limit_reported = false
 	is_tiling = true
 
 
@@ -1231,22 +1263,28 @@ func _set_tile_directions(normal: Vector3) -> void:
 	
 	var size: Vector3 = SceneBuilderToolbox.get_scene_dimensions(selected_item_data["uid"])
 	if size == Vector3.ZERO:
+		print("[SceneBuilderDock] '", selected_item_name, "' has no visible meshes to measure, using a size of 1 m")
 		size = Vector3.ONE
-	size *= preview_instance.global_basis.get_scale()
+	var scale: Vector3 = preview_instance.global_basis.get_scale()
+	if selected_item_data["use_random_scale"]:
+		# Enough room for the largest ones
+		scale = scale.max(Vector3.ONE * selected_item_data["random_scale_max"])
+	size *= scale
 	
+	tile_clearance = clampf(_get_extent(size, axes, normal), MIN_CLEARANCE, MAX_CLEARANCE)
 	for i in 2:
-		var extent: float
-		if has_random_rotation:
-			extent = maxf(size.x, size.z)
-		else:
-			extent = absf(axes.x.dot(tile_directions[i])) * size.x \
-					+ absf(axes.y.dot(tile_directions[i])) * size.y \
-					+ absf(axes.z.dot(tile_directions[i])) * size.z
+		var extent: float = maxf(size.x, size.z) if has_random_rotation else _get_extent(size, axes, tile_directions[i])
 		extent += spinbox_tile_gap.value
 		if is_position_snapped():
-			# Models are rarely exact, a wall of 4.02 m should still follow a grid of 1 m
-			extent = maxf(spinbox_translate_snap.value, snappedf(extent, spinbox_translate_snap.value))
+			# Round up, but models are rarely exact: a wall of 4.02 m should follow a grid of 1 m
+			var snap: float = spinbox_translate_snap.value
+			extent = maxf(1, ceilf(extent / snap - 0.25)) * snap
 		tile_spacing[i] = maxf(MIN_TILE_SPACING, extent)
+
+
+## The length of a rotated box, measured along the given direction.
+func _get_extent(size: Vector3, axes: Basis, direction: Vector3) -> float:
+	return (direction * axes).abs().dot(size)
 
 
 func _update_tiles() -> void:
@@ -1263,9 +1301,16 @@ func _update_tiles() -> void:
 	
 	# Clamped first, the horizon is very far away
 	var count := Vector2i((distances / tile_spacing).clampf(-MAX_TILES, MAX_TILES).round())
-	count.x = clampi(count.x, 1 - MAX_TILES, MAX_TILES - 1)
-	var max_rows: int = MAX_TILES / (absi(count.x) + 1)
-	count.y = clampi(count.y, 1 - max_rows, max_rows - 1)
+	var size: Vector2i = count.abs() + Vector2i.ONE
+	if size.x * size.y > MAX_TILES:
+		# Shorten the long side first, so that a path doesn't lose its width
+		var short: int = size.min_axis_index()
+		size[short] = mini(size[short], floori(sqrt(MAX_TILES)))
+		size[1 - short] = mini(size[1 - short], MAX_TILES / size[short])
+		count = (size - Vector2i.ONE) * count.sign()
+		if not is_tile_limit_reported:
+			is_tile_limit_reported = true
+			_notify("At most %d items can be placed at once." % MAX_TILES, EditorToaster.SEVERITY_WARNING)
 	_set_tile_count(count)
 
 
@@ -1306,7 +1351,7 @@ func _add_tile(coordinates: Vector2i, neighbor: Vector2i) -> bool:
 	var up: Vector3 = _get_tiling_normal()
 	if not btn_use_surface_normal.button_pressed and tile_anchor["normal"].y < -0.7:
 		up = Vector3.DOWN # Below a ceiling
-	var surface: Dictionary = _follow_surface(from, from["position"] + step, up, step.length())
+	var surface: Dictionary = _follow_surface(from, from["position"] + step, up, step.length(), tile_clearance)
 	
 	scene_builder_temp.add_child(node)
 	node.basis = tile_rolls[coordinates]["basis"]
@@ -1776,16 +1821,19 @@ func snap_scale_to_grid(scale: Vector3) -> Vector3:
 
 
 func clear_items() -> void:
+	if _is_reloading:
+		print("[SceneBuilderDock] A reload is in progress, not clearing the items")
+		return
+	
 	# Clear thumbnail cache
 	var count = thumbnail_generator.thumbnail_cache.size()
 	thumbnail_generator.thumbnail_cache.clear()
 	print("[SceneBuilderDock] Thumbnail cache cleared (%d entries)" % count)
 	
-	# Clear selection state, never the dictionaries themselves
+	# The same collection stays open, since scenes may still be dropped on it.
+	# Never clear the dictionary itself.
 	end_placement_mode()
 	selected_collection = {}
-	selected_collection_name = ""
-	selected_collection_index = 0
 	
 	# Clear loaded collections
 	items_by_collection.clear()

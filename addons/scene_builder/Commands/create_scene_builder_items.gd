@@ -82,7 +82,7 @@ func _add_items(paths: PackedStringArray):
 		printerr("[Create Scene Builder Items] Nothing was added, the database can't be read: ", database_path)
 		return
 	
-	var result = database.add_scenes(collection_name, paths, settings, true)
+	var result = database.add_scenes(collection_name, SceneBuilderToolbox.find_scene_files(paths), settings, true)
 	print("[Create Scene Builder Items] ", collection_name, ": ", SceneBuilderDatabase.describe_result(result))
 	
 	if result["added"] == 0 and result["updated"] == 0:

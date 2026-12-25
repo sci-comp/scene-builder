@@ -197,22 +197,48 @@ func click() -> void:
 	press_mouse(MOUSE_BUTTON_LEFT, false)
 
 
-func start_placement(settings: Dictionary = {}) -> void:
-	await set_up_items(["Fences"], {"Fences": {"Post": [POST, settings]}})
+func start_placement(settings: Dictionary = {}, path: String = POST) -> void:
+	await set_up_items(["Fences"], {"Fences": {"Post": [path, settings]}})
 	dock.select_item("Fences", "Post")
 	await get_tree().physics_frame
 	await frames()
 
 
 func add_box(box_name: String, size: Vector3, position: Vector3) -> Node3D:
-	var body: Node3D = add_node(StaticBody3D.new(), box_name)
-	var shape := CollisionShape3D.new()
-	shape.shape = BoxShape3D.new()
-	shape.shape.size = size
-	body.add_child(shape)
+	var shape := BoxShape3D.new()
+	shape.size = size
+	return add_body(box_name, shape, position)
+
+
+func add_body(body_name: String, shape: Shape3D, position: Vector3) -> Node3D:
+	var body: Node3D = add_node(StaticBody3D.new(), body_name)
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
 	body.position = position
 	return body
 
 
-func placed(parent: Node = root) -> Array:
-	return parent.get_children().filter(func(node: Node) -> bool: return node.scene_file_path == POST)
+func placed(parent: Node = root, path: String = POST) -> Array:
+	return parent.get_children().filter(func(node: Node) -> bool: return node.scene_file_path == path)
+
+
+## Saves the children of a new node as a scene that has a UID.
+func save_scene(path: String, children: Array[Node]) -> void:
+	var scene := Node3D.new()
+	scene.name = path.get_file().get_basename()
+	for child in children:
+		scene.add_child(child)
+		child.owner = scene
+		for grandchild in child.get_children():
+			grandchild.owner = scene
+	var packed := PackedScene.new()
+	packed.pack(scene)
+	ResourceSaver.save(packed, path)
+	scene.free()
+	EditorInterface.get_resource_filesystem().update_file(path)
+
+
+func remove_file(path: String) -> void:
+	DirAccess.remove_absolute(path)
+	EditorInterface.get_resource_filesystem().update_file(path)

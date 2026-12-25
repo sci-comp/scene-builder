@@ -49,6 +49,23 @@ func test_drop_folder() -> void:
 	check_equal(saved_items(), {"Fences": ["Post", "Rail"]}, "database")
 
 
+func test_only_scenes_are_found_in_folders() -> void:
+	ResourceSaver.save(BoxMesh.new(), "res://props/mesh_test.res")
+	EditorInterface.get_resource_filesystem().update_file("res://props/mesh_test.res")
+	var toolbox: GDScript = load(addon + "scene_builder_toolbox.gd")
+	check_equal(toolbox.find_scene_files(["res://props/"]), PackedStringArray([POST, RAIL, "res://props/panel.tscn"]), "scenes")
+	remove_file("res://props/mesh_test.res")
+
+
+func test_drop_after_clearing_the_items() -> void:
+	await set_up_items(["Walls", "Fences"], {"Fences": {"Post": POST}})
+	dock.select_collection(1)
+	dock.clear_items()
+	await drop(grid(2), [RAIL])
+	check_equal(saved_items(), {"Fences": ["Post", "Rail"]}, "database")
+	check_equal(grid(2).get_child_count(), 2, "items in the dock")
+
+
 func test_drop_on_unnamed_collection() -> void:
 	await set_up_items(["Fences"], {"Fences": {"Post": POST}})
 	await drop(dock.btns_collection_tabs_by_palette[0][5], [RAIL])

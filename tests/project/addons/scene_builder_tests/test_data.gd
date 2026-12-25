@@ -11,6 +11,15 @@ func test_clear_items_keeps_the_database() -> void:
 	check_equal(saved_items(), {"Fences": ["Post"], "Walls": ["Rail"], "Other": ["Rail"]}, "database")
 
 
+func test_clear_items_during_a_reload() -> void:
+	await set_up_items(["Fences"], {"Fences": {"Post": POST}})
+	dock.reload_all_items()
+	dock.clear_items()
+	await frames(10)
+	check(not dock._is_reloading, "the reload did not finish")
+	check_equal(grid(1).get_child_count(), 1, "items in the dock")
+
+
 func test_unreadable_database_is_not_overwritten() -> void:
 	await set_up_items(["Fences"], {"Fences": {"Post": POST}})
 	var file := FileAccess.open(DATABASE, FileAccess.WRITE)
@@ -61,6 +70,13 @@ func test_create_items() -> void:
 	check_equal(post["uid"], uid_of(POST), "scene of the existing item")
 	check_equal(post["use_random_scale"], true, "settings of the existing item")
 	check_equal(grid(1).get_child_count(), 2, "items in the dock")
+
+
+func test_create_items_from_a_folder() -> void:
+	await set_up_items(["Fences"], {})
+	create_items("Fences", ["res://props/"], true)
+	await frames(10)
+	check_equal(saved_items(), {"Fences": ["Post", "Rail"]}, "database")
 
 
 func create_items(collection: String, paths: Array, random_scale: bool = false) -> void:
