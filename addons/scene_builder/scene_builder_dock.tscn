@@ -2787,6 +2787,7 @@ layout_mode = 2
 [node name="Tab" type="TabContainer" parent="Settings"]
 custom_minimum_size = Vector2(320, 0)
 layout_mode = 2
+size_flags_horizontal = 3
 current_tab = 0
 
 [node name="Options" type="VBoxContainer" parent="Settings/Tab"]
@@ -3080,6 +3081,24 @@ step = 0.1
 value = 10.0
 suffix = "%"
 
+[node name="TileGap" type="HBoxContainer" parent="Settings/Tab/Snap/HBoxContainer/Right"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 5
+tooltip_text = "Space between items placed with Shift + drag. Negative values make them overlap."
+
+[node name="Label" type="Label" parent="Settings/Tab/Snap/HBoxContainer/Right/TileGap"]
+layout_mode = 2
+text = "Tile gap"
+
+[node name="SpinBox" type="SpinBox" parent="Settings/Tab/Snap/HBoxContainer/Right/TileGap"]
+layout_mode = 2
+min_value = -1000.0
+max_value = 1000.0
+step = 0.01
+custom_arrow_step = 0.1
+suffix = "m"
+
 [node name="EnablePlane" type="CheckButton" parent="Settings/Tab/Snap"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -3104,7 +3123,11 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 4
 size_flags_vertical = 4
+step = 0.01
+allow_greater = true
+allow_lesser = true
 suffix = "m"
+custom_arrow_step = 1.0
 
 [node name="lblInteractionMode" type="Label" parent="Settings/Tab/Snap/Plane"]
 layout_mode = 2
@@ -3140,6 +3163,33 @@ size_flags_horizontal = 0
 size_flags_vertical = 4
 text = "Disable 
 Hotkeys"
+
+[node name="HSeparator" type="HSeparator" parent="Settings/Tab/Misc"]
+layout_mode = 2
+
+[node name="InstalledVersion" type="Label" parent="Settings/Tab/Misc"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 0
+clip_text = true
+text_overrun_behavior = 3
+
+[node name="Update" type="HBoxContainer" parent="Settings/Tab/Misc"]
+layout_mode = 2
+
+[node name="UpdateBranch" type="OptionButton" parent="Settings/Tab/Misc/Update"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "The branch to install"
+clip_text = true
+fit_to_longest_item = false
+
+[node name="UpdateButton" type="Button" parent="Settings/Tab/Misc/Update"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Downloads the newest version of the chosen branch from GitHub. Asks before anything is changed."
+text = "Update"
 
 [node name="VSeparator" type="VSeparator" parent="Settings"]
 layout_mode = 2

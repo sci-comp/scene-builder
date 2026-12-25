@@ -2,7 +2,9 @@
 extends EditorPlugin
 class_name SceneBuilderCommands
 
-var reusable_instance
+## Emitted after a command has changed the items of a collection.
+signal items_changed(collection_name: String)
+
 var config: SceneBuilderConfig
 var command_palette
 
@@ -60,18 +62,19 @@ func run_command(command: Dictionary) -> void:
 	var instance = command["script"].new()
 
 	if command.get("persistent", false):
-		reusable_instance = instance
-		add_child(reusable_instance)
-		reusable_instance.done.connect(_on_reusable_instance_done)
-		if arg != null:
-			reusable_instance.execute(arg)
-		else:
-			reusable_instance.execute()
+		# These show a popup, and stay alive until it closes
+		add_child(instance)
+		instance.done.connect(instance.queue_free)
+		if instance.has_signal("items_changed"):
+			instance.items_changed.connect(items_changed.emit)
+	
+	if arg != null:
+		instance.execute(arg)
 	else:
-		if arg != null:
-			instance.execute(arg)
-		else:
-			instance.execute()
+		instance.execute()
+	
+	if not command.get("persistent", false):
+		instance.free()
 
 func run_command_by_name(command_name: String) -> void:
 	for command in commands:
@@ -82,9 +85,3 @@ func run_command_by_name(command_name: String) -> void:
 func update_config(new_config) -> void:
 	config = new_config
 
-# ------------------------------------------------------------------------------
-
-func _on_reusable_instance_done():
-	if reusable_instance != null:
-		print("Freeing reusable instance")
-		reusable_instance.queue_free()

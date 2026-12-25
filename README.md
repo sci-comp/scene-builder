@@ -21,11 +21,15 @@ Since I use this tool for my own games, any form of collaboration, bug reports, 
 	- [Multi-Mesh Instances](#multi-mesh-instances)
 	- [Grid Snapping](#grid-snapping)
 - [Installation](#installation)
+	- [Updating](#updating)
 - [Shortcuts](#shortcuts)
 	- [Command Palette](#command-palette)
 - [The Scene Builder Dock](#the-scene-builder-dock)
 	- [Setting Up The Dock](#setting-up-the-dock)
 	- [Scene Builder Items](#scene-builder-items)
+		- [Drag and Drop](#drag-and-drop)
+		- [Create Scene Builder Items Command](#create-scene-builder-items-command)
+		- [Removing Items](#removing-items)
 	- [Updating the Scene Builder Dock](#updating-the-scene-builder-dock)
 		- [Find World3D](#find-world3d)
 		- [Reload All Items](#reload-all-items)
@@ -33,6 +37,8 @@ Since I use this tool for my own games, any form of collaboration, bug reports, 
 		- [Use Surface Normal](#use-surface-normal)
 		- [Rotation Mode](#rotation-mode)
 		- [Scale Mode](#scale-mode)
+		- [Tiling](#tiling)
+- [Running the Tests](#running-the-tests)
 - [Contributors](#contributors)
 - [License](#license)
 
@@ -68,13 +74,28 @@ Grid snapping is included, see the section on snapping for more information.
 
 ## Installation
 
-In addition to being available in the AssetLib, Scene builder may be installed by simply cloning the entire repo into,
+Install Scene Builder from the AssetLib, or [download it](https://github.com/sci-comp/scene-builder/archive/refs/heads/main.zip) and copy `addons/scene_builder/` into your project, so that it is located here:
 
 `res://addons/scene_builder/`
 
-which means that a recursive directory pattern will exist,
+Then enable it in Project > Project Settings > Plugins.
 
-`res://addons/scene_builder/addons/scene_builder/`
+> [!IMPORTANT]
+Installing as a submodule, or cloning the whole repository into `res://addons/scene_builder/`, is no longer supported. To switch, remove the submodule, install Scene Builder as described above, then enable the plugin again. If you have changed `scene_builder_config.tres`, then copy that file over. Your items and collections are stored outside of the addon, so they are not affected.
+
+### Updating
+
+Open the Misc tab in the scene builder dock, choose a branch, then press "Update". The default branch is `main`, the others are meant for testing. You will see which version is about to be installed before anything changes.
+
+- Everything in `res://addons/scene_builder/` is replaced, except for `scene_builder_config.tres`, and `icon_studio.tscn` if you have changed it.
+- The previous files are copied to `res://.godot/scene_builder_backup/`.
+- All open scenes are saved, and the editor restarts.
+
+If a branch doesn't work at all, then the update button may be gone too. To go back, close Godot, delete everything in `addons/scene_builder/`, and copy the contents of `.godot/scene_builder_backup/` into it. The `.godot` folder is hidden on some systems. The backup is replaced by the next update.
+
+If `res://addons/scene_builder/` is a git repository, or a link to another folder, then the update is refused and nothing is changed.
+
+GitHub is only contacted when you open the Misc tab, or press "Update".
 
 > [!NOTE]
 Implementation details: Scene builder is logically divided into two main parts: scene builder commands and the scene builder dock. The script `scene_builder_commands.gd` registers the commands available in the command palette and listens for keyboard shortcuts. Each command's implementation is contained within the command's respective GDScript file, located in `addons/scene_builder/Commands/`. In the other hand, we have `scene_builder_dock.gd`, which handles logic for the interactable scene builder dock.
@@ -83,10 +104,10 @@ Implementation details: Scene builder is logically divided into two main parts: 
 
 ## Configuration
 
-Scene Builder's behavior can be customized through the configuration file at `res://addons/scene_builder/scene_builder_config.tres`:
+Scene Builder's behavior can be customized through the configuration file `scene_builder_config.tres`, located in the addon's folder:
 
 - `root_dir` — where item and collection data is stored. Defaults to `res://Data/scene_builder/`.
-- `disable_hotkeys` — disables all Scene Builder keyboard shortcuts.
+- `disable_hotkeys` — disables all Scene Builder keyboard shortcuts. Items can still be placed with the mouse.
 - `command_palette_key` — the key that opens the command palette. Defaults to backtick (`` ` ``).
 
 ## Shortcuts
@@ -106,6 +127,8 @@ With an item selected in the dock,
 - Rotate by +/- 90 degrees: `[` and `]`
 - Select previous/next items by pressing: Shift + Left/Right Arrow
 - Select previous/next category by pressing: Alt + Left/Right Arrow
+- Place a line of items: Shift + drag
+- Place an area of items: Ctrl + Shift + drag (Cmd + Shift on macOS)
 - Exit placement mode: Escape
 
 ### Navigation Shortcuts
@@ -113,6 +136,7 @@ With an item selected in the dock,
 - Select children: Ctrl + Right Arrow
 - Select parents: Ctrl + Left Arrow
 - Right-click an item icon to reveal its source scene in the FileSystem dock
+- Shift + right-click an item icon to remove it from its collection
 
 ### Command Palette
 
@@ -125,7 +149,7 @@ The following productivity commands are available in the palette:
 | Command | Description |
 |---|---|
 | Alphabetize nodes | Sorts each selected node's children alphabetically (Nodes above Node3Ds) |
-| Change places | Swaps the position and rotation of exactly two selected Node3Ds |
+| Change places | Swaps the position, rotation, and scale of exactly two selected Node3Ds |
 | Fix negative scaling | Converts negative scale values on selected Node3Ds to their absolute value |
 | Instantiate selected paths in a row (1m / 5m / 10m) | Instantiates the selected FileSystem scenes in a row, spaced apart |
 | Push to grid | Rounds selected Node3D positions to the nearest whole grid value |
@@ -134,10 +158,11 @@ The following productivity commands are available in the palette:
 | Reset transform | Resets selected Node3Ds' position, rotation, and scale |
 | Select children / Select parents | Selects the children or parents of the current selection |
 | Set visibility | Toggles visibility for all selected nodes, based on the first node selected |
-| Swap nodes | Replaces selected nodes with an instance of the selected FileSystem scene |
+| Swap nodes | Replaces selected nodes with an instance of the selected FileSystem scene. Children that were added to a replaced node are removed with it |
+| Create scene builder items | Adds the selected FileSystem scenes to a collection, see [below](#create-scene-builder-items-command) |
 | Create audio stream player 3d | Creates an AudioStreamPlayer3D for each selected audio file, parented to the selected node |
 | Add audio streams to randomizer | Adds selected audio files to the selected AudioStreamPlayer's AudioStreamRandomizer |
-| Create StandardMaterial3D | Creates a BaseMaterial3D for the current FileSystem selection |
+| Create StandardMaterial3D | Creates a BaseMaterial3D for the current FileSystem selection. Existing materials are not overwritten |
 
 ## The Scene Builder Dock
 
@@ -147,33 +172,42 @@ The following productivity commands are available in the palette:
 
 By default, our data directory is located here: `res://Data/scene_builder/`. You may change this in the configuration file.
 
-1. Enter your desired collection names into the CollectionNames resource. Empty folders with matching names will be created, if they do not already exist.
+1. Enable the plugin. A CollectionNames resource, `collection_names.tres`, is created in the data directory.
+2. Enter your desired collection names into the CollectionNames resource, then save it.
+3. Press the "Reload items" button on the scene builder dock.
 
 ![scene_builder_collection_names_resource](./Documentation/Image/scene_builder_collection_names_resource.png)
 
-The dock is populated from SceneBuilderItem resources located in these folders.
-
-![scene_builder_file_system](./Documentation/Image/scene_builder_file_system.png)
-
-If you have a folder in `res://Data/SceneBuilderCollections/` that is not listed in the CollectionNames resource, then it will simply be ignored. Conversely, if a collection name is written in CollectionNames, then a harmless error will occur if a matching folder is not found.
-
-The scene builder dock only provides space for 18 collections, however, you can make additional folders. We can update which 18 collections are currently in use by swapping out names in the CollectionNames resource, then hitting the "Reload all items" button on the scene builder dock.
-
-We can enable the plugin now to preview collection names in the dock. Since our collection folders are empty, you will see a harmless error: `Directory exists, but contains no items: Furniture`.
+There are 5 palettes with 24 collections each. A collection that is not listed in the CollectionNames resource keeps its items, but is not shown in the dock. You can have as many of these as you like, and swap them in by changing the names. The same collection may also be shown in more than one palette.
 
 ### Scene Builder Items
 
-![scene_builder_item](./Documentation/Image/scene_builder_item.png)
+All items are stored in `scene_builder_database.tres`, in the data directory. An item refers to a scene with a root node that derives from type Node3D, along with settings for random rotation, scale, and vertical offset. The scene must have a UID, which Godot adds when a scene is saved or imported.
 
-To create an item resource,
+Icons are rendered automatically. To customize your icons, edit `icon_studio.tscn`.
 
-1. Select one or more paths in FileSystem that contain an imported scene with a root node that derives from type Node3D.
+#### Drag and Drop
+
+Drag scenes or imported models from the FileSystem dock, and drop them on,
+
+- the item area, to add them to the open collection
+- a collection button, to add them to that collection
+
+Dropping a folder adds the scenes inside of it, but not the ones in its subfolders. Items are added with random settings turned off. Scenes that are already in the collection are left as they are.
+
+#### Create Scene Builder Items Command
+
+Use this command to add items with random rotation, scale, or vertical offset, or to change the settings of items that are already in a collection.
+
+1. Select one or more scenes in FileSystem. Selecting a folder adds the scenes inside of it, but not the ones in its subfolders.
 2. Run the "Create scene builder items" command by opening the command palette (backtick) and typing "Create scene builder items"
-3. Fill out the fields in the popup window, then hit okay.
-4. After pressing okay, the `icon_studio` scene will be opened. Please close the scene when it's done without saving changes to icon_studio.tscn. However, if you would like to make changes to icon_studio.tscn, then that's a great way to customize your icons.
-5. In the scene builder dock, click the button "Reload all items"
+3. Fill out the fields in the popup window, then hit okay. When turned on, rotation defaults to 0 to 360 degrees around the y axis, and scale to 0.9 to 1.1.
 
 ![scene_builder_create_items](./Documentation/Image/scene_builder_create_items.png)
+
+#### Removing Items
+
+Shift + right-click an icon to remove the item from its collection. The scene file is not deleted.
 
 ### Update the Scene Builder Dock
 
@@ -183,15 +217,24 @@ The scene builder dock needs to know which scene it should be placing items into
 
 #### Reload All Items
 
-Whenever we make changes to SceneBuilderItem resources or collection names, we must then press the "Reload all items" button on the scene builder dock.
+Press this button after changing collection names, or to update the icons of scenes that have changed.
+
+#### Clear Items
+
+This empties the dock and the icon cache, but it does not delete any items. Press "Reload items" to render all icons again.
 
 ### Placement Mode
 
 When an icon is highlighted green in the scene builder dock, then placement mode has been enabled.
 
-To exit placement mode, we may click the highlighted icon or press the escape key.
+To exit placement mode, we may click the highlighted icon or press the escape key. Clicking another icon switches to that item.
 
-When placement mode is active, an item preview is created in the current edited scene. The preview node will have a parent node named "SceneBuilderTemp." We may safely delete this node when we are done, while the item preview node will be automatically clear when exiting placement mode.
+If an item has a random rotation, scale, or vertical offset, then these change after each placement. Press `5` to change them without placing the item, which also resets everything that you have set by hand.
+
+When placement mode is active, an item preview is created in the current edited scene. The preview is not shown in the Scene dock, is not saved with the scene, and is removed when exiting placement mode.
+
+> [!NOTE]
+Previous versions added a node named "SceneBuilderTemp" to the scene. If your scene still has one, then you may safely delete it.
 
 #### Parent Node Selection
 By default, new items are instantiated as children of the scene root. Use the parent node selector to:
@@ -202,9 +245,7 @@ By default, new items are instantiated as children of the scene root. Use the pa
 
 #### Use Surface Normal
 
-Instantiated items will align their Y axis with the specified orientation when the checkbox "Surface normal" is toggled on.
-
-Due to gimbal lock, you may notice that the preview item will often acquire orientations with undesired offsets. Press `5` to reset the item preview's orientation.
+When the checkbox "Surface normal" is toggled on, the item's X, Y, or Z axis points away from the surface, depending on the selected orientation. Press `5` to reset the item preview's orientation.
 
 #### Rotation Mode
 
@@ -224,9 +265,21 @@ Scale mode works similarly to rotation mode.
 
 To exit scale mode: left click to apply or right-click to cancel and restore the original values.
 
+#### Tiling
+
+Hold Shift and drag to place a line of items. Hold Ctrl + Shift (Cmd + Shift on macOS) to fill an area instead, these keys may be pressed or released while dragging. Let go of the mouse button to place the items, or cancel with right-click or Escape. Undo removes all of them at once.
+
+- Tiles follow the sides of the item, so rotate it first to change the direction.
+- The distance between them is the size of the item's visible meshes, plus the "Tile gap" in the Snap tab. With snap enabled, the distance is rounded up to a multiple of the translation setting, unless the item is only slightly larger.
+- Tiles follow the ground, up to a slope of about 45 degrees. They stay below ceilings, and on top of bridges.
+- Items with random settings get different ones for each tile. If the rotation is random, then the tiles follow the world axes. If the scale is random, then there is enough room for the largest scale.
+- At most 256 items are placed at once.
+
 ### Snap Mode
 
-Snapping only works in world space.
+Snapping only works in world space, and not while "Surface normal" is enabled.
+
+Items always stay on the surface. On floors and ceilings they snap horizontally, and on walls they snap along the wall, including the height. Offsets made with Shift + 1, 2, or 3 snap by themselves.
 
 > [!NOTE]
 Snapping is disabled when "Use Local Space" is enabled in Godot's 3D toolbar.
@@ -239,7 +292,7 @@ When Snap is enabled, the Translation, Rotation, and Scale settings used.
 
 Enable plane mode to place objects on an invisible horizontal plane:
 
-- **Y Position** - Set the height of the placement plane
+- **Y Position** - Set the height of the placement plane, which may be negative
 - Interaction Modes:
   - **Prefer Colliders** - Use colliders when available, fall back to plane
   - **Closest Wins** - Use whichever surface (collider or plane) is closer
@@ -259,6 +312,14 @@ This feature was designed with fences in mind, but it might be useful in other w
    - **Y-Offset** - Additional rotation around the path direction
 4. Click "Place Fence" to populate the path
 5. (Optional) Once the items have been instantiated, you can delete the Path3D
+
+## Running the Tests
+
+The tests run inside a real editor, in a temporary project. They need bash and one or more Godot binaries,
+
+`tests/run_tests.sh path/to/godot`
+
+Set `SCREEN=1` to run the tests for rendering, layout, and dragging instead, or `JOLT=1` to use Jolt Physics.
 
 ## Contributors
 

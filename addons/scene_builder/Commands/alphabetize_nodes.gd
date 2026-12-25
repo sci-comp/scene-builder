@@ -44,6 +44,9 @@ func execute():
 			var _name = sorted_names[i]
 			var child_node = nodes_to_sort[_name]
 			undo_redo.add_do_method(parent_node, "move_child", child_node, i)
-			undo_redo.add_undo_method(parent_node, "move_child", child_node, parent_node.get_children().find(child_node))
+
+		# Restoring from the lowest index up means that a move never shifts a restored child
+		for i in range(len(children)):
+			undo_redo.add_undo_method(parent_node, "move_child", children[i], i)
 
 	undo_redo.commit_action()

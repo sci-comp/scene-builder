@@ -84,6 +84,7 @@ max_value = 360.0
 layout_mode = 2
 size_flags_horizontal = 3
 max_value = 360.0
+value = 360.0
 
 [node name="z" type="HSlider" parent="Rotation"]
 layout_mode = 2

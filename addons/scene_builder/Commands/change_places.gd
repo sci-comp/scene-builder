@@ -1,7 +1,7 @@
 @tool
 extends EditorPlugin
-## If exactly two Node3Ds are selected in Scene, then swap their positions
-## and rotations.
+## If exactly two Node3Ds are selected in Scene, then swap their positions,
+## rotations, and scales.
 
 func execute():
 	var selection: EditorSelection = EditorInterface.get_selection()
@@ -18,13 +18,13 @@ func execute():
 		return
 
 	# Check for parent-child relationship
-	if node_a.get_parent() == node_b or node_b.get_parent() == node_a:
+	if node_a.is_ancestor_of(node_b) or node_b.is_ancestor_of(node_a):
 		print("[Change Places] The selected nodes cannot have a parent-child relationship.")
 		return
 
 	# Set-up undo_redo
 	var undo_redo: EditorUndoRedoManager = get_undo_redo()
-	undo_redo.create_action("Swap Positions and Rotations")
+	undo_redo.create_action("Change places")
 
 	var transform_a = node_a.global_transform
 	var transform_b = node_b.global_transform

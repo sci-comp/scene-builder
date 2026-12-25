@@ -1,0 +1,10 @@
+config_version=5
+
+[application]
+
+config/name="Scene Builder Tests"
+config/features=PackedStringArray("4.4")
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/scene_builder/plugin.cfg", "res://addons/scene_builder_tests/plugin.cfg")
