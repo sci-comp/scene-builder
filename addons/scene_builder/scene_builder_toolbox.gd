@@ -1,4 +1,4 @@
-extends Node
+extends RefCounted
 class_name SceneBuilderToolbox
 
 enum TransformMode {
@@ -52,32 +52,34 @@ static func get_all_node_names(_node : Node) -> Array:
 	var _all_node_names : Array = []
 	for _child in _node.get_children():
 		_all_node_names.append(_child.name)
-		if _child.get_child_count() > 0:
-			var _result = get_all_node_names(_child)
-			for _item in _result:
-				_all_node_names.append(_item)
+		_all_node_names.append_array(get_all_node_names(_child))
 	return _all_node_names
 
+## Appends -n1, -n2, and so on, if the name is already taken.
 static func increment_name_until_unique(new_name : String, all_names : Array) -> String:
-	var idx : int = all_names.find_custom(func(s: String) -> bool: return s.begins_with(new_name))
-	
-	if idx >= 0:
-		var backup_name: String = new_name
-		var suffix_counter: int = 1
-		var increment_until: bool = true
-		while increment_until:
-			var _backup_name: String = backup_name + "-n" + str(suffix_counter)
-			if _backup_name in all_names:
-				suffix_counter += 1
-			else:
-				increment_until = false
-				backup_name = _backup_name
-			if suffix_counter > 9000:
-				print("suffix_counter is over 9000, error?")
-				increment_until = false
-		return backup_name
-	else:
-		return new_name
+	var unique_name: String = new_name
+	var suffix_counter: int = 1
+	while unique_name in all_names:
+		unique_name = new_name + "-n" + str(suffix_counter)
+		suffix_counter += 1
+	return unique_name
+
+## True for anything that loads as a PackedScene, including imported models.
+static func is_scene_file(path: String) -> bool:
+	return path.get_extension().to_lower() in ResourceLoader.get_recognized_extensions_for_type("PackedScene")
+
+## Returns the scene files in the given paths. Folders (paths ending with a slash)
+## are searched, but not their subfolders.
+static func find_scene_files(paths: PackedStringArray) -> PackedStringArray:
+	var scene_paths: PackedStringArray = []
+	for path in paths:
+		if path.ends_with("/"):
+			for file_name in DirAccess.get_files_at(path):
+				if is_scene_file(file_name):
+					scene_paths.append(path.path_join(file_name))
+		else:
+			scene_paths.append(path)
+	return scene_paths
 
 ## Returns a rotation basis to align the chosen forward axis with -Z (Godot's forward).
 ## Useful for placing objects along splines where models may have different forward axes.
@@ -121,37 +123,28 @@ static func get_scene_dimensions(uid: String) -> Vector3:
 	
 	var instance = loaded.instantiate()
 	if not instance is Node3D:
-		instance.queue_free()
+		instance.free()
 		printerr("[SceneBuilderToolbox] Scene root is not Node3D: ", path)
 		return Vector3.ZERO
 	
-	# Calculate AABB by collecting all VisualInstance3D nodes
-	var visuals := _get_all_visual_instances(instance)
+	# The root's own transform is left out, since it is replaced when the scene is placed
+	var aabbs: Array[AABB] = []
+	_collect_aabbs(instance, Transform3D.IDENTITY, aabbs)
+	instance.free()
 	
-	instance.queue_free()
-	
-	if visuals.is_empty():
+	if aabbs.is_empty():
 		return Vector3.ZERO
 	
-	# Merge all AABBs
-	var combined_aabb := visuals[0].global_transform * visuals[0].get_aabb()
-	for i in range(1, visuals.size()):
-		var visual := visuals[i]
-		var global_aabb := visual.global_transform * visual.get_aabb()
-		combined_aabb = combined_aabb.merge(global_aabb)
+	var combined_aabb := aabbs[0]
+	for aabb in aabbs:
+		combined_aabb = combined_aabb.merge(aabb)
 	
 	return combined_aabb.size
 
-## Recursively collect all VisualInstance3D nodes from a scene tree.
-static func _get_all_visual_instances(node: Node) -> Array[VisualInstance3D]:
-	var visuals: Array[VisualInstance3D] = []
-	
-	if node is VisualInstance3D:
-		var visual := node as VisualInstance3D
-		if visual.get_aabb().has_volume():
-			visuals.append(visual)
+## The scene isn't inside the tree, so global transforms are not available here.
+static func _collect_aabbs(node: Node, transform: Transform3D, aabbs: Array[AABB]) -> void:
+	if node is VisualInstance3D and node.get_aabb().has_volume():
+		aabbs.append(transform * node.get_aabb())
 	
 	for child in node.get_children():
-		visuals.append_array(_get_all_visual_instances(child))
-	
-	return visuals
+		_collect_aabbs(child, transform * child.transform if child is Node3D else transform, aabbs)

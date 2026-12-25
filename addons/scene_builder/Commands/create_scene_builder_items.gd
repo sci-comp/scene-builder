@@ -20,6 +20,7 @@ var scale_spin_box_max: SpinBox
 var ok_button: Button
 
 signal done
+signal items_changed(collection_name: String)
 
 
 func execute(root_dir: String):
@@ -28,13 +29,16 @@ func execute(root_dir: String):
 	
 	print("[Create Scene Builder Items] Requesting user input...")
 
-	popup_instance = PopupPanel.new()
-	add_child(popup_instance)
-	
 	var create_items_scene_path = SceneBuilderToolbox.find_resource_with_dynamic_path("scene_builder_create_items.tscn")
 	if create_items_scene_path == "":
 		printerr("[Create Scene Builder Items] Could not find scene_builder_create_items.tscn")
+		done.emit()
 		return
+	
+	popup_instance = PopupPanel.new()
+	add_child(popup_instance)
+	# Also when dismissed by clicking elsewhere
+	popup_instance.popup_hide.connect(done.emit)
 	
 	var create_items_scene := load(create_items_scene_path)
 	create_items = create_items_scene.instantiate()
@@ -58,28 +62,11 @@ func execute(root_dir: String):
 
 
 func _on_ok_pressed():
-	print("[Create Scene Builder Items] On okay pressed")
-	
-	var selected_paths = EditorInterface.get_selected_paths()
-	print("[Create Scene Builder Items] Selected paths: " + str(selected_paths.size()))
-	
-	for path in selected_paths:
-		_create_resource(path)
-	
-	popup_instance.queue_free()
-	done.emit()
+	_add_items(EditorInterface.get_selected_paths())
+	popup_instance.hide()
 
 
-func _create_resource(path: String):
-	if not ResourceLoader.exists(path):
-		return
-	
-	var packed_scene: PackedScene = load(path)
-	if packed_scene == null:
-		return
-	
-	var uid = ResourceUID.id_to_text(ResourceLoader.get_resource_uid(path))
-	var item_name = path.get_file().get_basename()
+func _add_items(paths: PackedStringArray):
 	var collection_name = collection_line_edit.text if not collection_line_edit.text.is_empty() else "Unnamed"
 	
 	var settings = {
@@ -96,9 +83,20 @@ func _create_resource(path: String):
 	}
 	
 	var database_path = path_root + "scene_builder_database.tres"
-	var database = SceneBuilderDatabase.new() if not ResourceLoader.exists(database_path) else load(database_path)
+	var database = SceneBuilderDatabase.open(database_path)
+	if database == null:
+		printerr("[Create Scene Builder Items] Nothing was added, the database can't be read: ", database_path)
+		return
 	
-	database.add_item(collection_name, item_name, uid, settings)
-	database.save_database(database_path)
+	var result = database.add_scenes(collection_name, paths, settings, true)
+	print("[Create Scene Builder Items] ", collection_name, ": ", SceneBuilderDatabase.describe_result(result))
 	
-	print("[Create Scene Builder Items] Added to database: " + collection_name + "/" + item_name)
+	if result["added"] == 0 and result["updated"] == 0:
+		return
+	
+	var err = database.save_database(database_path)
+	if err != OK:
+		printerr("[Create Scene Builder Items] Failed to save the database: ", error_string(err))
+		return
+	
+	items_changed.emit(collection_name)

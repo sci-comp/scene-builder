@@ -30,13 +30,13 @@ var ok_button : Button
 
 signal done
 
-var toolbox = SceneBuilderToolbox.new()
-
 func execute():
 	
 	# Popup
 	popup_instance = PopupPanel.new()
 	add_child(popup_instance)
+	# Also when dismissed by clicking elsewhere
+	popup_instance.popup_hide.connect(done.emit)
 	popup_instance.call_deferred("popup_centered", Vector2(500, 300))
 	# VBox
 	vbox = VBoxContainer.new()
@@ -150,7 +150,6 @@ func _on_ok_pressed():
 			continue
 
 		if base_name.begins_with(texture_prefix) and !base_name.ends_with(nmap_suffix) and !base_name.ends_with(emap_suffix):
-			var new_mat_name = material_prefix + toolbox.replace_first(base_name, texture_prefix, "")
 			var albedo_texture = load(path)
 			var mat = StandardMaterial3D.new()
 			mat.albedo_texture = albedo_texture
@@ -161,7 +160,7 @@ func _on_ok_pressed():
 	for path in texture_to_material.keys():
 		var file_name = path.get_file()
 		var base_name = file_name.get_basename()
-		var nmap_path = toolbox.replace_last(path, base_name, base_name + nmap_suffix)
+		var nmap_path = SceneBuilderToolbox.replace_last(path, base_name, base_name + nmap_suffix)
 
 		if nmap_path in selected_paths:
 			var normal_texture = load(nmap_path)
@@ -173,7 +172,7 @@ func _on_ok_pressed():
 	for path in texture_to_material.keys():
 		var file_name = path.get_file()
 		var base_name = file_name.get_basename()
-		var emap_path = toolbox.replace_last(path, base_name, base_name + emap_suffix)
+		var emap_path = SceneBuilderToolbox.replace_last(path, base_name, base_name + emap_suffix)
 
 		if emap_path in selected_paths:
 			var emissive_texture = load(emap_path)
@@ -225,10 +224,17 @@ func _on_ok_pressed():
 		var dir = path.get_base_dir()
 		var file_name = path.get_file()
 		var base_name = file_name.get_basename()
-		var new_mat_name = material_prefix + toolbox.replace_first(base_name, texture_prefix, "")
+		var new_mat_name = material_prefix + SceneBuilderToolbox.replace_first(base_name, texture_prefix, "")
 		var save_path = dir.path_join(new_mat_name + ".tres")
 
-		ResourceSaver.save(texture_to_material[path], save_path)
+		if ResourceLoader.exists(save_path):
+			print("[Create StandardMaterial3D] Skipping, a material already exists: ", save_path)
+			continue
 
-	popup_instance.queue_free()
-	done.emit()
+		var err = ResourceSaver.save(texture_to_material[path], save_path)
+		if err == OK:
+			print("[Create StandardMaterial3D] Created: ", save_path)
+		else:
+			printerr("[Create StandardMaterial3D] Failed to save ", save_path, ": ", error_string(err))
+
+	popup_instance.hide()

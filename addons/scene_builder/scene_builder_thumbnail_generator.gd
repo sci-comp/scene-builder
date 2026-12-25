@@ -5,7 +5,9 @@ class_name SceneBuilderThumbnailGenerator
 var icon_studio: Node3D
 var viewport: SubViewport
 var camera: Camera3D
+# [scene_path] is a texture, and [scene_path] in modified_times is the version it shows
 var thumbnail_cache: Dictionary = {}
+var modified_times: Dictionary = {}
 
 # Batch rendering: items are placed in an items_per_row × items_per_row grid in one viewport,
 # rendered once, then the image is sliced into individual thumbnails.
@@ -13,9 +15,6 @@ const items_per_row: int = 5
 const thumbnail_px: int = 80
 const cell_spacing: float = 1.0
 const item_fill: float = .8
-
-signal thumbnail_generated(scene_path: String, thumbnail: Texture2D)
-
 
 func _ready():
 	setup_viewport()
@@ -43,64 +42,6 @@ func setup_viewport():
 	viewport.world_3d = World3D.new()
 	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	camera = viewport.get_node("Camera3D")
-
-
-func generate_thumbnail(scene_path: String, force_regenerate: bool = false) -> Texture2D:
-	
-	if not is_inside_tree():
-		await tree_entered
-	
-	await get_tree().process_frame
-	
-	if not viewport:
-		setup_viewport()
-		await get_tree().process_frame
-	
-	if not force_regenerate and thumbnail_cache.has(scene_path):
-		return thumbnail_cache[scene_path]
-	
-	if not ResourceLoader.exists(scene_path):
-		push_error("[ThumbnailGenerator] Scene not found: " + scene_path)
-		return _get_error_thumbnail()
-	
-	var scene = load(scene_path)
-	if not scene is PackedScene:
-		push_error("[ThumbnailGenerator] Resource is not a PackedScene: " + scene_path)
-		return _get_error_thumbnail()
-	
-	var instance = scene.instantiate()
-	if not instance is Node3D:
-		push_error("[ThumbnailGenerator] Scene root is not Node3D: " + scene_path)
-		instance.queue_free()
-		return _get_error_thumbnail()
-	
-	viewport.add_child(instance)
-	
-	# Frame the object
-	var aabb = get_visual_aabb(instance)
-	if aabb.size == Vector3.ZERO:
-		# Fallback
-		aabb = AABB(Vector3(-1, -1, -1), Vector3(2, 2, 2))
-	
-	position_camera_for_bounds(aabb)
-	
-	# Render a single frame
-	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-	await RenderingServer.frame_post_draw
-	await get_tree().process_frame
-	await get_tree().process_frame
-	var image = viewport.get_texture().get_image()
-	var thumbnail = ImageTexture.create_from_image(image)
-	thumbnail_cache[scene_path] = thumbnail
-	
-	# Cleanup
-	instance.queue_free()
-	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	
-	# Emit signal for UI updates
-	thumbnail_generated.emit(scene_path, thumbnail)
-	
-	return thumbnail
 
 
 func get_visual_aabb(node: Node3D) -> AABB:
@@ -157,40 +98,6 @@ func _collect_visual_aabb_recursive(node: Node3D) -> AABB:
 	return aabb
 
 
-func position_camera_for_bounds(aabb: AABB):
-	var center = aabb.get_center()
-	var size = aabb.size
-	
-	# Calculate optimal distance and angle (similar to Terrain3D approach)
-	var max_extent = max(size.x, max(size.y, size.z))
-	var distance = max_extent * 1.5
-	
-	# Position camera at optimal angle
-	var camera_offset = Vector3(distance * 0.5, distance * 0.3, distance)
-	camera.position = center + camera_offset
-	camera.look_at(center, Vector3.UP)
-	
-	# Adjust orthogonal size to frame object properly
-	var ortho_size = max(size.x, size.y) * 0.6
-	camera.size = max(ortho_size, 1.0)
-
-
-func get_cached_thumbnail(scene_path: String) -> Texture2D:
-	return thumbnail_cache.get(scene_path, null)
-
-
-func has_cached_thumbnail(scene_path: String) -> bool:
-	return thumbnail_cache.has(scene_path)
-
-
-func remove_from_cache(scene_path: String):
-	thumbnail_cache.erase(scene_path)
-
-
-func get_cache_size() -> int:
-	return thumbnail_cache.size()
-
-
 func _get_error_thumbnail() -> Texture2D:
 	# Create simple error texture
 	var image = Image.create(thumbnail_px, thumbnail_px, false, Image.FORMAT_RGB8)
@@ -198,7 +105,9 @@ func _get_error_thumbnail() -> Texture2D:
 	return ImageTexture.create_from_image(image)
 
 
-func generate_thumbnails_batch(scene_paths: Array, force_regenerate: bool = false) -> Dictionary:
+## Returns a thumbnail for each path. Only scenes that are new, or have changed since
+## the last time, are rendered.
+func generate_thumbnails_batch(scene_paths: Array) -> Dictionary:
 	if not is_inside_tree():
 		await tree_entered
 	await get_tree().process_frame
@@ -211,12 +120,18 @@ func generate_thumbnails_batch(scene_paths: Array, force_regenerate: bool = fals
  
 	var paths_to_render: Array = []
 	for path in scene_paths:
-		if not force_regenerate and thumbnail_cache.has(path):
+		if thumbnail_cache.has(path) and modified_times.get(path, 0) == FileAccess.get_modified_time(path):
 			results[path] = thumbnail_cache[path]
 		else:
 			paths_to_render.append(path)
  
 	if paths_to_render.is_empty():
+		return results
+ 
+	# Nothing is drawn in headless mode, we would wait forever
+	if not viewport or DisplayServer.get_name() == "headless":
+		for path in paths_to_render:
+			results[path] = _get_error_thumbnail()
 		return results
  
 	var original_viewport_size = viewport.size
@@ -236,6 +151,8 @@ func generate_thumbnails_batch(scene_paths: Array, force_regenerate: bool = fals
 		var batch_paths = paths_to_render.slice(batch_start, batch_end)
 		var batch_results = await _render_grid_batch(batch_paths)
 		results.merge(batch_results)
+		if not is_inside_tree():
+			return results
 		batch_num += 1
 		print("[ThumbnailGenerator] Completed batch %d/%d" % [batch_num, num_batches])
 		batch_start = batch_end
@@ -323,8 +240,8 @@ func _render_grid_batch(batch_paths: Array) -> Dictionary:
 		var thumbnail = ImageTexture.create_from_image(tile_image)
 	
 		thumbnail_cache[path] = thumbnail
+		modified_times[path] = FileAccess.get_modified_time(path)
 		results[path] = thumbnail
-		thumbnail_generated.emit(path, thumbnail)
 	
 	for instance in instances:
 		instance.queue_free()

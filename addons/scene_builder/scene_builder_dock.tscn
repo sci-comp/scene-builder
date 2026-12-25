@@ -2787,6 +2787,7 @@ layout_mode = 2
 [node name="Tab" type="TabContainer" parent="Settings"]
 custom_minimum_size = Vector2(320, 0)
 layout_mode = 2
+size_flags_horizontal = 3
 current_tab = 0
 
 [node name="Options" type="VBoxContainer" parent="Settings/Tab"]
@@ -3104,7 +3105,11 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 4
 size_flags_vertical = 4
+step = 0.01
+allow_greater = true
+allow_lesser = true
 suffix = "m"
+custom_arrow_step = 1.0
 
 [node name="lblInteractionMode" type="Label" parent="Settings/Tab/Snap/Plane"]
 layout_mode = 2

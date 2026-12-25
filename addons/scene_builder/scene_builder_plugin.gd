@@ -22,6 +22,8 @@ func _enter_tree() -> void:
 	scene_builder_dock.update_config(scene_builder_config)
 	scene_builder_commands.update_config(scene_builder_config)
 	
+	scene_builder_commands.items_changed.connect(scene_builder_dock.refresh_collection)
+	
 	add_child(scene_builder_commands)
 	add_child(scene_builder_dock)
 
@@ -42,10 +44,14 @@ func _load_or_create_components(base_path: String) -> bool:
 	
 	if ResourceLoader.exists(config_path):
 		print("[SceneBuilderPlugin] Configuration file found")
-		scene_builder_config = load(config_path)
+		scene_builder_config = load(config_path) as SceneBuilderConfig
+		if scene_builder_config == null:
+			# Not saved, so that the file can still be repaired
+			printerr("[SceneBuilderPlugin] Unable to read ", config_path, ", using default settings")
+			scene_builder_config = config_script.new()
 	else:
 		scene_builder_config = config_script.new()
-		var err = ResourceSaver.save(scene_builder_config, config_path)
+		var err = ResourceSaver.save(scene_builder_config, config_path, ResourceSaver.FLAG_CHANGE_PATH)
 		print("[SceneBuilderPlugin] Configuration file not found, a new one has been saved to: ", config_path)
 		if err != OK:
 			printerr("[SceneBuilderPlugin] Failed to save new config file")
@@ -62,4 +68,6 @@ func _handles(object):
 	return object is Node3D
 
 func _forward_3d_gui_input(camera : Camera3D, event : InputEvent) -> AfterGUIInput:
+	if scene_builder_dock == null:
+		return EditorPlugin.AFTER_GUI_INPUT_PASS
 	return scene_builder_dock.forward_3d_gui_input(camera, event)

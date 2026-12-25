@@ -13,7 +13,8 @@ func execute():
 	selection.clear()
 
 	for node in selected_nodes:
-		var parent = node.get_parent()
-
-		if parent:
-			selection.add_node(parent)
+		# Anything above the scene root belongs to the editor
+		if node == EditorInterface.get_edited_scene_root():
+			selection.add_node(node)
+		elif node.get_parent():
+			selection.add_node(node.get_parent())
